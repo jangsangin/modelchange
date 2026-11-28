@@ -151,6 +151,12 @@ public class MainHook implements IXposedHookLoadPackage {
 
                     int dx = (Integer) param.args[0];
                     int dy = (Integer) param.args[1];
+                    if (dx == 0 && dy == 0) {
+                        // 손을 뗄 때 (0,0) 으로 한 번 더 불림 → 크기는 그대로 두고, 다음 드래그는 현재 크기에서 시작
+                        XposedHelpers.removeAdditionalInstanceField(frame, "lsStart");
+                        param.setResult(null);
+                        return;
+                    }
                     android.view.View layoutView = (android.view.View) layout;
                     float pitchX = (Integer) XposedHelpers.callMethod(layout, "getCellWidth") + borderSpace(layout, true);
                     float pitchY = (Integer) XposedHelpers.callMethod(layout, "getCellHeight") + borderSpace(layout, false);
