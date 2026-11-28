@@ -55,6 +55,145 @@ public class MainHook implements IXposedHookLoadPackage {
             if (pct != 100) folderScale.put(size, pct / 100f);
         }
         if (!folderScale.isEmpty()) hookFolderRadius(cl, folderScale);
+
+        if (prefs.getBoolean(Prefs.FREE_FOLDER, false)) hookFreeFolder(cl);
+    }
+
+    // ───────────── 자유 폴더 ─────────────
+
+    /**
+     * 순정은 폴더 크기 조절 틀에서 1×1 ↔ 2×2 만 전환함.
+     * 폴더일 때 크기 계산 함수(visualizeResizeForDelta)를 대신 처리해서
+     * 손가락 이동 거리로 목표 칸 수를 정하고, 순정의 반영 단계(공간 확인 → 크기 반영 → 애니메이션)를 그대로 호출함.
+     */
+    private void hookFreeFolder(ClassLoader cl) {
+        try {
+            final Class<?> frameCls = XposedHelpers.findClass("com.android.launcher.layout.ItemResizeFrame", cl);
+            final Class<?> folderIconCls = XposedHelpers.findClass("com.android.launcher3.folder.FolderIcon", cl);
+            final Class<?> animMgrCls = folderIconCls.getDeclaredMethod("getResizeAnimManager").getReturnType();
+            final Class<?> cellAndSpanCls = XposedHelpers.findClass("com.android.launcher3.util.CellAndSpan", cl);
+            final Class<?> cellLayoutCls = XposedHelpers.findClass("com.android.launcher3.CellLayout", cl);
+
+            Method check = null, apply = null, animate = null;
+            java.lang.reflect.Field spanField = null, layoutField = null;
+            for (Method m : animMgrCls.getDeclaredMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if (p.length == 4 && p[0] == int.class && p[1] == int.class && p[2] == int.class && p[3] == int.class) {
+                    if (m.getReturnType() == boolean.class) check = m;
+                    else if (m.getReturnType() == void.class) apply = m;
+                } else if (p.length == 5 && p[0] == int.class && p[1] == int.class && p[2] == float.class
+                        && p[3] == float.class && p[4] == boolean.class && m.getReturnType() == void.class) {
+                    animate = m;
+                }
+            }
+            for (java.lang.reflect.Field f : animMgrCls.getDeclaredFields()) {
+                if (f.getType() == cellAndSpanCls) spanField = f;
+                else if (f.getType() == cellLayoutCls) layoutField = f;
+            }
+            if (check == null || apply == null || animate == null || spanField == null || layoutField == null)
+                throw new NoSuchMethodException("resize manager members not found");
+            for (Method m : new Method[]{check, apply, animate}) m.setAccessible(true);
+            spanField.setAccessible(true);
+            layoutField.setAccessible(true);
+            final Method fCheck = check, fApply = apply, fAnimate = animate;
+            final java.lang.reflect.Field fSpan = spanField, fLayout = layoutField;
+
+            // 새 터치가 시작되면 시작 크기를 다시 기록하도록 초기화
+            XC_MethodHook resetStart = new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    android.view.MotionEvent ev = (android.view.MotionEvent) param.args[0];
+                    if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                        XposedHelpers.removeAdditionalInstanceField(param.thisObject, "lsStart");
+                    }
+                }
+            };
+            for (String name : new String[]{"onControllerTouchEvent", "onControllerInterceptTouchEvent", "onTouchEvent"}) {
+                try {
+                    XposedHelpers.findAndHookMethod(frameCls, name, android.view.MotionEvent.class, resetStart);
+                } catch (Throwable ignored) {
+                }
+            }
+
+            XposedHelpers.findAndHookMethod(frameCls, "visualizeResizeForDelta", int.class, int.class, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                    Object frame = param.thisObject;
+                    Object item = XposedHelpers.callMethod(frame, "getItemView");
+                    if (!folderIconCls.isInstance(item)) return; // 폴더가 아니면 순정 처리
+                    Object mgr = XposedHelpers.callMethod(item, "getResizeAnimManager");
+                    if (mgr == null) return;
+                    Object cs = fSpan.get(mgr);
+                    Object layout = fLayout.get(mgr);
+                    if (cs == null || layout == null) return;
+
+                    int cellX = XposedHelpers.getIntField(cs, "cellX");
+                    int cellY = XposedHelpers.getIntField(cs, "cellY");
+                    int curX = XposedHelpers.getIntField(cs, "spanX");
+                    int curY = XposedHelpers.getIntField(cs, "spanY");
+
+                    int[] start = (int[]) XposedHelpers.getAdditionalInstanceField(frame, "lsStart");
+                    if (start == null) {
+                        start = new int[]{curX, curY};
+                        XposedHelpers.setAdditionalInstanceField(frame, "lsStart", start);
+                    }
+
+                    int dx = (Integer) param.args[0];
+                    int dy = (Integer) param.args[1];
+                    android.view.View layoutView = (android.view.View) layout;
+                    float pitchX = (Integer) XposedHelpers.callMethod(layout, "getCellWidth") + borderSpace(layout, true);
+                    float pitchY = (Integer) XposedHelpers.callMethod(layout, "getCellHeight") + borderSpace(layout, false);
+                    if (layoutView.getLayoutDirection() == android.view.View.LAYOUT_DIRECTION_RTL) dx = -dx;
+
+                    int wantX = Math.max(1, Math.round(start[0] + dx / Math.max(1f, pitchX)));
+                    int wantY = Math.max(1, Math.round(start[1] + dy / Math.max(1f, pitchY)));
+                    int countX = (Integer) XposedHelpers.callMethod(layout, "getCountX");
+                    int countY = (Integer) XposedHelpers.callMethod(layout, "getCountY");
+                    int[] target = nearestSpan(wantX, wantY, countX - cellX, countY - cellY);
+
+                    param.setResult(null); // 순정의 1×1 ↔ 2×2 규칙은 건너뜀
+                    if (target == null || (target[0] == curX && target[1] == curY)) return;
+
+                    if (!(Boolean) fCheck.invoke(mgr, cellX, cellY, target[0], target[1])) return;
+                    try {
+                        Object params = XposedHelpers.callMethod(item, "getParams");
+                        XposedHelpers.setBooleanField(params, "k", true);
+                    } catch (Throwable ignored) {
+                    }
+                    fApply.invoke(mgr, cellX, cellY, target[0], target[1]);
+                    fAnimate.invoke(mgr, target[0], target[1], 0f, 0f, false);
+                    logOnce("freeFolderResize", "free folder resize " + curX + "x" + curY + " -> " + target[0] + "x" + target[1]);
+                }
+            });
+            log("free folder hook ok");
+        } catch (Throwable t) {
+            log("free folder hook failed: " + t);
+        }
+    }
+
+    /** CellLayout 의 칸 사이 간격 (없으면 0) */
+    private static float borderSpace(Object layout, boolean x) {
+        try {
+            Object p = XposedHelpers.getObjectField(layout, "mBorderSpace");
+            if (p instanceof android.graphics.Point) return x ? ((android.graphics.Point) p).x : ((android.graphics.Point) p).y;
+        } catch (Throwable ignored) {
+        }
+        return 0;
+    }
+
+    /** 원하는 칸 수에 가장 가까운 허용 크기 (화면 끝을 넘지 않는 것 중에서) */
+    private static int[] nearestSpan(int wantX, int wantY, int maxX, int maxY) {
+        int[] best = null;
+        int bestScore = Integer.MAX_VALUE;
+        for (int[] s : Prefs.FREE_FOLDER_SPANS) {
+            if (s[0] > maxX || s[1] > maxY) continue;
+            int score = Math.abs(s[0] - wantX) * 10 + Math.abs(s[1] - wantY) * 11;
+            if (score < bestScore) {
+                bestScore = score;
+                best = s;
+            }
+        }
+        return best;
     }
 
     // ───────────── 애니메이션 ─────────────

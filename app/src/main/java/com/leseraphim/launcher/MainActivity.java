@@ -102,7 +102,7 @@ public class MainActivity extends Activity {
                 v -> open(this::showAnimation));
         ui.row(f, "하단 바", "하단 바 아이콘 최대 개수", ui.arrow(),
                 v -> open(this::showDock));
-        ui.row(f, "폴더", "폴더 크기별 모서리", ui.arrow(),
+        ui.row(f, "폴더", "자유 폴더 · 폴더 크기별 모서리", ui.arrow(),
                 v -> open(this::showFolder));
     }
 
@@ -157,6 +157,11 @@ public class MainActivity extends Activity {
     // ───────────── 폴더 화면 ─────────────
     private void showFolder() {
         LinearLayout col = ui.page(root, "폴더", v -> onBackPressed());
+        ui.section(col, "레이아웃");
+        LinearLayout layout = ui.card(col);
+        switchRow(layout, "자유 폴더",
+                "폴더를 길게 누르고 오른쪽 아래를 끌어 모양을 바꿉니다. 1×1 · 1×2 · 2×1 · 2×2 · 3×1 · 4×1 · 3×2 중 가장 가까운 크기로 맞춰집니다",
+                Prefs.FREE_FOLDER);
         ui.section(col, "모서리");
         LinearLayout card = ui.card(col);
         for (String size : Prefs.FOLDER_SIZES) {
