@@ -138,8 +138,10 @@ public class MainHook implements IXposedHookLoadPackage {
 
                     int cellX = XposedHelpers.getIntField(cs, "cellX");
                     int cellY = XposedHelpers.getIntField(cs, "cellY");
-                    int curX = XposedHelpers.getIntField(cs, "spanX");
-                    int curY = XposedHelpers.getIntField(cs, "spanY");
+                    // 현재 크기: 이번 틀에서 직접 바꾼 값이 있으면 그것, 없으면 순정 기록
+                    int[] applied = (int[]) XposedHelpers.getAdditionalInstanceField(frame, "lsCur");
+                    int curX = applied != null ? applied[0] : XposedHelpers.getIntField(cs, "spanX");
+                    int curY = applied != null ? applied[1] : XposedHelpers.getIntField(cs, "spanY");
 
                     int[] start = (int[]) XposedHelpers.getAdditionalInstanceField(frame, "lsStart");
                     if (start == null) {
@@ -161,7 +163,7 @@ public class MainHook implements IXposedHookLoadPackage {
                     int[] target = nearestSpan(wantX, wantY, countX - cellX, countY - cellY);
 
                     param.setResult(null); // 순정의 1×1 ↔ 2×2 규칙은 건너뜀
-                    logLimited("ffCalc", 6, "free folder: d=" + dx + "," + dy + " pitch=" + pitchX + "," + pitchY
+                    logLimited("ffCalc" + wantX + "x" + wantY + "/" + curX + "x" + curY, 1, "free folder: d=" + dx + "," + dy + " pitch=" + pitchX + "," + pitchY
                             + " start=" + start[0] + "x" + start[1] + " cur=" + curX + "x" + curY
                             + " want=" + wantX + "x" + wantY + " target=" + (target == null ? "null" : target[0] + "x" + target[1])
                             + " cell=" + cellX + "," + cellY + " grid=" + countX + "x" + countY);
@@ -178,12 +180,15 @@ public class MainHook implements IXposedHookLoadPackage {
                     }
                     fApply.invoke(mgr, cellX, cellY, target[0], target[1]);
                     fAnimate.invoke(mgr, target[0], target[1], 0f, 0f, false);
-                    logOnce("freeFolderResize", "free folder resize " + curX + "x" + curY + " -> " + target[0] + "x" + target[1]);
+                    XposedHelpers.setAdditionalInstanceField(frame, "lsCur", new int[]{target[0], target[1]});
+                    logLimited("freeFolderResize", 20, "free folder resize " + curX + "x" + curY + " -> " + target[0] + "x" + target[1]);
                 }
             });
             XposedBridge.hookAllMethods(frameCls, "onAttachedToWindow", new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
+                    XposedHelpers.removeAdditionalInstanceField(param.thisObject, "lsCur");
+                    XposedHelpers.removeAdditionalInstanceField(param.thisObject, "lsStart");
                     try {
                         Object item = XposedHelpers.callMethod(param.thisObject, "getItemView");
                         logLimited("ffShow", 5, "free folder: resize frame shown for " + (item == null ? "null" : item.getClass().getName()));
