@@ -92,6 +92,13 @@ public class MainHook implements IXposedHookLoadPackage {
             }
             if (check == null || apply == null || animate == null || spanField == null || layoutField == null)
                 throw new NoSuchMethodException("resize manager members not found");
+            // 크기 관리자는 폴더가 아니라 틀(ItemResizeFrame)이 들고 있음 → 타입으로 필드를 찾음
+            java.lang.reflect.Field mgrField = null;
+            for (java.lang.reflect.Field f : frameCls.getDeclaredFields()) {
+                if (f.getType() == animMgrCls) { mgrField = f; break; }
+            }
+            if (mgrField != null) mgrField.setAccessible(true);
+            final java.lang.reflect.Field fMgr = mgrField;
             for (Method m : new Method[]{check, apply, animate}) m.setAccessible(true);
             spanField.setAccessible(true);
             layoutField.setAccessible(true);
@@ -122,8 +129,9 @@ public class MainHook implements IXposedHookLoadPackage {
                     Object item = XposedHelpers.callMethod(frame, "getItemView");
                     logOnce("ffCall", "free folder: visualize called, item=" + (item == null ? "null" : item.getClass().getName()));
                     if (!folderIconCls.isInstance(item)) return; // 폴더가 아니면 순정 처리
-                    Object mgr = XposedHelpers.callMethod(item, "getResizeAnimManager");
-                    if (mgr == null) { logOnce("ffNoMgr", "free folder: no resize manager"); return; }
+                    Object mgr = fMgr != null ? fMgr.get(frame) : null;
+                    if (mgr == null) mgr = XposedHelpers.callMethod(item, "getResizeAnimManager");
+                    if (mgr == null) { logLimited("ffNoMgr", 3, "free folder: no resize manager"); return; }
                     Object cs = fSpan.get(mgr);
                     Object layout = fLayout.get(mgr);
                     if (cs == null || layout == null) { logOnce("ffNoCs", "free folder: span/layout null " + cs + " " + layout); return; }
