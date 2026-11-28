@@ -8,8 +8,32 @@ public final class Prefs {
     public static final String LAUNCHER_PKG = "com.android.launcher";
     public static final String FILE = "settings";
 
+    // ── 애니메이션 ──
     /** 레이어 애니메이션 수정 — 모든 앱에 아이콘 가장자리 확장 적용 */
     public static final String LAYER_ANIM_FIX = "layer_anim_fix";
     /** 아이콘 등장(잠금 해제) 애니메이션 끄기 */
     public static final String DISABLE_UNLOCK_ANIM = "disable_unlock_anim";
+    /** 앱 애니메이션 곡선 (0 = 기본) */
+    public static final String APP_CURVE = "app_curve";
+    public static final String[] CURVE_NAMES = {"기본", "부드럽게", "빠르게", "탄력 있게", "튀지 않게"};
+    public static final String[] CURVE_DESC = {
+            "순정 그대로",
+            "조금 더 느리고 여유 있게 움직입니다",
+            "더 짧고 경쾌하게 움직입니다",
+            "끝에서 살짝 튕기는 느낌을 더합니다",
+            "튕김 없이 매끄럽게 멈춥니다"};
+
+    // ── 하단 바 ──
+    /** 하단 바 아이콘 최대 개수 (순정 5) */
+    public static final String HOTSEAT_MAX = "hotseat_max";
+    public static final int HOTSEAT_DEFAULT = 5;
+
+    // ── 폴더 ──
+    /** 폴더 크기별 모서리 비율(%) — 키 뒤에 "3x1" 형식 */
+    public static final String FOLDER_RADIUS_PREFIX = "folder_radius_";
+    public static final String[] FOLDER_SIZES = {"1x1", "1x2", "2x1", "2x2", "3x1", "4x1", "3x2"};
+
+    public static String folderKey(int spanX, int spanY) {
+        return FOLDER_RADIUS_PREFIX + spanX + "x" + spanY;
+    }
 }

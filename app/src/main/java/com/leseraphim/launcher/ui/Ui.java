@@ -136,6 +136,31 @@ public class Ui {
         return row;
     }
 
+    /** 제목·설명 + 오른쪽 값 표시, 아래에 슬라이더가 붙는 항목. 반환: 값 표시 TextView */
+    public TextView sliderRow(LinearLayout card, String title, String summary, String valueText, View slider) {
+        TextView v = new TextView(c);
+        v.setText(valueText);
+        v.setTextSize(15);
+        v.setTextColor(t.summary);
+        LinearLayout row = row(card, title, summary, v, null);
+        row.setPadding(t.dp(20), t.dp(14), t.dp(20), t.dp(4));
+        LinearLayout wrap = new LinearLayout(c);
+        wrap.setPadding(t.dp(20), t.dp(6), t.dp(20), t.dp(16));
+        wrap.addView(slider, new LinearLayout.LayoutParams(-1, -2));
+        card.addView(wrap, new LinearLayout.LayoutParams(-1, -2));
+        return v;
+    }
+
+    /** 오른쪽에 현재 선택값 + ⌄ 를 보여주는 목록 선택 항목. 반환: 값 표시 TextView */
+    public TextView choiceRow(LinearLayout card, String title, String summary, String current, View.OnClickListener click) {
+        TextView v = new TextView(c);
+        v.setText(current + "  ⌄");
+        v.setTextSize(15);
+        v.setTextColor(t.summary);
+        row(card, title, summary, v, click);
+        return v;
+    }
+
     /** 오른쪽 화살표 표시 (하위 화면 이동 항목) */
     public TextView arrow() {
         TextView a = new TextView(c);

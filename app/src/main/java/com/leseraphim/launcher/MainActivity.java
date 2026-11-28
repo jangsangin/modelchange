@@ -1,6 +1,7 @@
 package com.leseraphim.launcher;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Bundle;
@@ -9,8 +10,10 @@ import android.os.Looper;
 import android.view.WindowInsetsController;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
+import com.leseraphim.launcher.ui.CouiSlider;
 import com.leseraphim.launcher.ui.CouiSwitch;
 import com.leseraphim.launcher.ui.Theme;
 import com.leseraphim.launcher.ui.Ui;
@@ -95,8 +98,12 @@ public class MainActivity extends Activity {
 
         ui.section(col, "기능");
         LinearLayout f = ui.card(col);
-        ui.row(f, "애니메이션", "레이어 애니메이션 · 아이콘 등장 애니메이션", ui.arrow(),
+        ui.row(f, "애니메이션", "앱 애니메이션 곡선 · 레이어 애니메이션 · 아이콘 등장 애니메이션", ui.arrow(),
                 v -> open(this::showAnimation));
+        ui.row(f, "하단 바", "하단 바 아이콘 최대 개수", ui.arrow(),
+                v -> open(this::showDock));
+        ui.row(f, "폴더", "폴더 크기별 모서리", ui.arrow(),
+                v -> open(this::showFolder));
     }
 
     // ───────────── 애니메이션 화면 ─────────────
@@ -105,6 +112,24 @@ public class MainActivity extends Activity {
 
         ui.section(col, "애니메이션 스타일");
         LinearLayout style = ui.card(col);
+        int cur = Math.max(0, Math.min(Prefs.CURVE_NAMES.length - 1, prefs.getInt(Prefs.APP_CURVE, 0)));
+        final TextView[] curveText = new TextView[1];
+        curveText[0] = ui.choiceRow(style, "앱 애니메이션 곡선",
+                "앱 열기/닫기와 홈으로 돌아갈 때 창이 움직이는 느낌을 바꿉니다", Prefs.CURVE_NAMES[cur], v -> {
+                    int now = prefs.getInt(Prefs.APP_CURVE, 0);
+                    String[] items = new String[Prefs.CURVE_NAMES.length];
+                    for (int i = 0; i < items.length; i++) items[i] = Prefs.CURVE_NAMES[i] + " — " + Prefs.CURVE_DESC[i];
+                    new AlertDialog.Builder(this)
+                            .setTitle("앱 애니메이션 곡선")
+                            .setSingleChoiceItems(items, now, (d, which) -> {
+                                prefs.edit().putInt(Prefs.APP_CURVE, which).apply();
+                                curveText[0].setText(Prefs.CURVE_NAMES[which] + "  ⌄");
+                                d.dismiss();
+                                toast("런처를 재시작하면 적용됩니다");
+                            })
+                            .setNegativeButton("취소", null)
+                            .show();
+                });
         switchRow(style, "레이어 애니메이션 수정",
                 "앱 열기/닫기 애니메이션에서 아이콘 가장자리 픽셀을 자연스럽게 확장합니다. 순정에서 제외된 앱에도 적용합니다",
                 Prefs.LAYER_ANIM_FIX);
@@ -116,6 +141,49 @@ public class MainActivity extends Activity {
                 Prefs.DISABLE_UNLOCK_ANIM);
 
         ui.footnote(col, "설정을 바꾼 뒤 처음 화면의 \"런처 재시작\"을 눌러야 적용됩니다.");
+    }
+
+    // ───────────── 하단 바 화면 ─────────────
+    private void showDock() {
+        LinearLayout col = ui.page(root, "하단 바", v -> onBackPressed());
+        ui.section(col, "하단 바 아이콘");
+        LinearLayout card = ui.card(col);
+        sliderRow(card, "하단 바 아이콘 최대 개수",
+                "하단 바 아이콘 최대 5개 제한을 해제합니다. 값을 줄이기 전에 남는 아이콘을 하단 바 밖으로 옮기세요. 그렇지 않으면 제거됩니다. 간편 모드에서는 적용되지 않습니다",
+                Prefs.HOTSEAT_MAX, 5, 8, 1, Prefs.HOTSEAT_DEFAULT, "개", true);
+        ui.footnote(col, "아이콘이 많을수록 하단 바 아이콘이 자동으로 작아집니다. 설정을 바꾼 뒤 \"런처 재시작\"을 눌러야 적용됩니다.");
+    }
+
+    // ───────────── 폴더 화면 ─────────────
+    private void showFolder() {
+        LinearLayout col = ui.page(root, "폴더", v -> onBackPressed());
+        ui.section(col, "모서리");
+        LinearLayout card = ui.card(col);
+        for (String size : Prefs.FOLDER_SIZES) {
+            String label = size.replace("x", "×") + " 폴더 모서리";
+            sliderRow(card, label, null, Prefs.FOLDER_RADIUS_PREFIX + size, 0, 150, 5, 100, "", false);
+        }
+        ui.footnote(col, "100은 순정 그대로, 0은 직각입니다. 크기는 가로×세로 칸 수입니다. 설정을 바꾼 뒤 \"런처 재시작\"을 눌러야 적용됩니다.");
+    }
+
+    private void sliderRow(LinearLayout card, String title, String summary, String key,
+                           int min, int max, int step, int def, String unit, boolean dots) {
+        int value = prefs.getInt(key, def);
+        CouiSlider sl = new CouiSlider(this, theme, min, max, step, value, dots);
+        TextView tv = ui.sliderRow(card, title, summary, sl.getValue() + unit, sl);
+        sl.setListener(new CouiSlider.Listener() {
+            @Override
+            public void onChanging(int v) {
+                tv.setText(v + unit);
+            }
+
+            @Override
+            public void onChanged(int v) {
+                if (prefs.getInt(key, def) == v) return;
+                prefs.edit().putInt(key, v).apply();
+                toast("런처를 재시작하면 적용됩니다");
+            }
+        });
     }
 
     private void switchRow(LinearLayout card, String title, String summary, String key) {

@@ -1,6 +1,10 @@
 package com.leseraphim.launcher;
 
+import java.lang.reflect.Member;
+import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
@@ -20,21 +24,40 @@ public class MainHook implements IXposedHookLoadPackage {
     private static final String PROP_DISABLE_UNLOCK = "debug.launcher.disable_unlock_animation";
     private static final String CLS_EXT_BLACKLIST =
             "com.android.launcher3.anim.floatingdrawable.ExtentedDrawableBlackList";
+    private static final String CLS_LAUNCH_RUNNER =
+            "com.android.launcher3.anim.engine.factory.AppLaunchAnimRunner";
+    private static final String CLS_SPRING_CHANNEL =
+            "com.android.quickstep.util.animation.CustomRectFSpringAnim$SpringChannel";
+    private static final String CLS_EXPAND_CONFIG = "com.android.launcher3.hotseat.expand.ExpandConfig";
+    private static final String CLS_PREVIEW_BG = "com.android.launcher3.folder.OplusPreviewBackground";
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
         if (!Prefs.LAUNCHER_PKG.equals(lpparam.packageName)) return;
+        ClassLoader cl = lpparam.classLoader;
 
         XSharedPreferences prefs = new XSharedPreferences(Prefs.MODULE_PKG, Prefs.FILE);
         prefs.reload();
-        final boolean disableUnlock = prefs.getBoolean(Prefs.DISABLE_UNLOCK_ANIM, false);
-        final boolean layerFix = prefs.getBoolean(Prefs.LAYER_ANIM_FIX, false);
-        log("loaded, unlockOff=" + disableUnlock + ", layerFix=" + layerFix
-                + ", prefsReadable=" + prefs.getFile().canRead());
+        log("loaded, prefsReadable=" + prefs.getFile().canRead());
 
-        if (disableUnlock) hookUnlockAnim(lpparam.classLoader);
-        if (layerFix) hookLayerFix(lpparam.classLoader);
+        if (prefs.getBoolean(Prefs.DISABLE_UNLOCK_ANIM, false)) hookUnlockAnim(cl);
+        if (prefs.getBoolean(Prefs.LAYER_ANIM_FIX, false)) hookLayerFix(cl);
+
+        int curve = prefs.getInt(Prefs.APP_CURVE, 0);
+        if (curve > 0) hookAppCurve(cl, curve);
+
+        int hotseatMax = prefs.getInt(Prefs.HOTSEAT_MAX, Prefs.HOTSEAT_DEFAULT);
+        if (hotseatMax != Prefs.HOTSEAT_DEFAULT) hookHotseatMax(cl, hotseatMax - Prefs.HOTSEAT_DEFAULT);
+
+        Map<String, Float> folderScale = new HashMap<>();
+        for (String size : Prefs.FOLDER_SIZES) {
+            int pct = prefs.getInt(Prefs.FOLDER_RADIUS_PREFIX + size, 100);
+            if (pct != 100) folderScale.put(size, pct / 100f);
+        }
+        if (!folderScale.isEmpty()) hookFolderRadius(cl, folderScale);
     }
+
+    // ───────────── 애니메이션 ─────────────
 
     /** 등장 애니메이션 끄기: 런처가 확인하는 속성을 참으로 돌려줌 */
     private void hookUnlockAnim(ClassLoader cl) {
@@ -56,10 +79,8 @@ public class MainHook implements IXposedHookLoadPackage {
     private void hookLayerFix(ClassLoader cl) {
         try {
             Class<?> c = XposedHelpers.findClass(CLS_EXT_BLACKLIST, cl);
-            // 1) 정적 목록 자체를 비움 (호출부가 인라인돼도 적용됨)
             Object list = XposedHelpers.getStaticObjectField(c, "PKG_ICON_DISABLE");
             if (list instanceof List) ((List<?>) list).clear();
-            // 2) 게터도 빈 목록을 돌려주게 함
             XposedHelpers.findAndHookMethod(c, "getPKG_ICON_DISABLE", new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
@@ -70,6 +91,168 @@ public class MainHook implements IXposedHookLoadPackage {
             log("layer fix hook ok");
         } catch (Throwable t) {
             log("layer fix hook failed: " + t);
+        }
+    }
+
+    /**
+     * 앱 애니메이션 곡선: 창 열기/닫기는 스프링 채널 7개로 움직이고,
+     * 채널마다 (응답 시간, 감쇠비) 를 설정하는 메서드가 있음 → 그 값을 프리셋에 맞게 바꿈.
+     * 스프링 클래스 이름은 난독화돼 있어서 AppLaunchAnimRunner.getAnimation() 의 반환 타입으로 찾음.
+     */
+    private void hookAppCurve(ClassLoader cl, final int preset) {
+        try {
+            Class<?> runner = XposedHelpers.findClass(CLS_LAUNCH_RUNNER, cl);
+            Class<?> springAnim = runner.getDeclaredMethod("getAnimation").getReturnType();
+            Class<?> channel = XposedHelpers.findClass(CLS_SPRING_CHANNEL, cl);
+            Method target = null;
+            for (Method m : springAnim.getDeclaredMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if (p.length == 3 && p[0] == channel && p[1] == float.class && p[2] == float.class
+                        && m.getReturnType() == void.class) {
+                    target = m;
+                    break;
+                }
+            }
+            if (target == null) throw new NoSuchMethodException("spring setter not found in " + springAnim.getName());
+            XposedBridge.hookMethod(target, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    float response = (Float) param.args[1];
+                    float damping = (Float) param.args[2];
+                    boolean motion = damping < 1f; // 감쇠비 1 미만 = 위치/크기처럼 튕김이 있는 채널
+                    switch (preset) {
+                        case 1: // 부드럽게
+                            response *= 1.25f;
+                            if (motion) damping = Math.min(1f, damping + 0.05f);
+                            break;
+                        case 2: // 빠르게
+                            response *= 0.78f;
+                            break;
+                        case 3: // 탄력 있게
+                            if (motion) damping = Math.max(0.55f, damping * 0.8f);
+                            response *= 1.05f;
+                            break;
+                        case 4: // 튀지 않게
+                            if (motion) damping = 1f;
+                            response *= 1.08f;
+                            break;
+                        default:
+                            return;
+                    }
+                    param.args[1] = response;
+                    param.args[2] = damping;
+                }
+            });
+            log("app curve hook ok: " + springAnim.getName() + "." + target.getName() + " preset=" + preset);
+        } catch (Throwable t) {
+            log("app curve hook failed: " + t);
+        }
+    }
+
+    // ───────────── 하단 바 ─────────────
+
+    /** 하단 바 아이콘 최대 개수: 순정 판정값에 늘린 만큼 더함 (간편 모드 제외) */
+    private void hookHotseatMax(ClassLoader cl, final int extra) {
+        try {
+            Class<?> c = XposedHelpers.findClass(CLS_EXPAND_CONFIG, cl);
+            XposedHelpers.findAndHookMethod(c, "getHotseatNormalItemsMaxCountBy",
+                    boolean.class, boolean.class, new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            if ((Boolean) param.args[1]) return; // 간편 모드
+                            param.setResult(Math.max(1, (Integer) param.getResult() + extra));
+                        }
+                    });
+            // 판정 함수가 호출부에 인라인돼 있으면 후킹이 안 먹으므로 호출부를 해제
+            deopt(c, "getHotseatNormalItemMaxCount");
+            deopt(XposedHelpers.findClassIfExists("com.android.launcher3.model.OplusLoaderCursor", cl), "checkItemPlacement");
+            deopt(XposedHelpers.findClassIfExists("com.android.launcher3.hotseat.HotseatSpringCenterLayoutViewModel", cl),
+                    "handleHotseatItemDragIn", "onDrop", "performReorder");
+            deopt(XposedHelpers.findClassIfExists("com.android.launcher3.Workspace", cl), "onDrop");
+            deopt(XposedHelpers.findClassIfExists("com.android.launcher3.taskbar.OplusTaskbarModelCallbacks", cl), "commitItemsToUI");
+            deopt(XposedHelpers.findClassIfExists("com.android.launcher.backup.util.BackupRestoreUtils", cl), "hotseatNormalNumOverItem");
+            log("hotseat max hook ok, extra=" + extra);
+        } catch (Throwable t) {
+            log("hotseat max hook failed: " + t);
+        }
+    }
+
+    // ───────────── 폴더 ─────────────
+
+    /** 폴더 크기별 모서리: 배경 반지름(mRadius)이 정해진 직후 비율을 곱함 */
+    private void hookFolderRadius(ClassLoader cl, final Map<String, Float> scale) {
+        try {
+            Class<?> c = XposedHelpers.findClass(CLS_PREVIEW_BG, cl);
+            XposedBridge.hookAllMethods(c, "updateParamsBeforeSetup", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    int[] span = spanOf(param.args);
+                    Float s = scale.get(span[0] + "x" + span[1]);
+                    if (s == null) return;
+                    Object o = param.thisObject;
+                    float r = XposedHelpers.getFloatField(o, "mRadius");
+                    // 이번 호출에서 mRadius 가 새로 계산되지 않았다면(지난번 결과 그대로) 원래 값으로 되돌려 중복 곱셈 방지
+                    Object lastScaled = XposedHelpers.getAdditionalInstanceField(o, "lsScaled");
+                    Object lastOrig = XposedHelpers.getAdditionalInstanceField(o, "lsOrig");
+                    if (lastScaled instanceof Float && lastOrig instanceof Float && r == (Float) lastScaled) {
+                        r = (Float) lastOrig;
+                    }
+                    float scaled = r * s;
+                    XposedHelpers.setAdditionalInstanceField(o, "lsOrig", r);
+                    XposedHelpers.setAdditionalInstanceField(o, "lsScaled", scaled);
+                    XposedHelpers.setFloatField(o, "mRadius", scaled);
+                }
+            });
+            log("folder radius hook ok: " + scale);
+        } catch (Throwable t) {
+            log("folder radius hook failed: " + t);
+        }
+    }
+
+    /** 폴더 아이콘 뷰의 ItemInfo(spanX/spanY)에서 크기를 얻음. 없으면 마지막 int[] 인자 사용 */
+    private static int[] spanOf(Object[] args) {
+        for (Object a : args) {
+            if (a instanceof android.view.View) {
+                Object tag = ((android.view.View) a).getTag();
+                if (tag != null) {
+                    try {
+                        int x = XposedHelpers.getIntField(tag, "spanX");
+                        int y = XposedHelpers.getIntField(tag, "spanY");
+                        if (x > 0 && y > 0) return new int[]{x, y};
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        for (int i = args.length - 1; i >= 0; i--) {
+            if (args[i] instanceof int[]) {
+                int[] a = (int[]) args[i];
+                if (a.length >= 2 && a[0] > 0 && a[1] > 0) return new int[]{a[0], a[1]};
+            }
+        }
+        return new int[]{1, 1};
+    }
+
+    // ───────────── 공통 ─────────────
+
+    /** LSPosed 의 XposedBridge.deoptimizeMethod 가 있으면 호출부를 인터프리터로 돌려 인라인을 풂 */
+    private static void deopt(Class<?> c, String... names) {
+        if (c == null) return;
+        Method d;
+        try {
+            d = XposedBridge.class.getDeclaredMethod("deoptimizeMethod", Member.class);
+        } catch (Throwable t) {
+            return;
+        }
+        for (Method m : c.getDeclaredMethods()) {
+            for (String n : names) {
+                if (m.getName().equals(n)) {
+                    try {
+                        d.invoke(null, m);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
         }
     }
 
