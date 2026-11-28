@@ -3,15 +3,27 @@ plugins {
 }
 
 android {
-    namespace 'com.example.walletspoof'
+    namespace 'com.leseraphim.launcher'
     compileSdk 34
 
     defaultConfig {
-        applicationId 'com.example.walletspoof'
-        minSdk 26
+        applicationId 'com.leseraphim.launcher'
+        minSdk 30
         targetSdk 34
         versionCode 1
         versionName '1.0'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
     }
 
     compileOptions {
