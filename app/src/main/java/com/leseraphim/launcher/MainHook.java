@@ -120,12 +120,13 @@ public class MainHook implements IXposedHookLoadPackage {
                 protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
                     Object frame = param.thisObject;
                     Object item = XposedHelpers.callMethod(frame, "getItemView");
+                    logOnce("ffCall", "free folder: visualize called, item=" + (item == null ? "null" : item.getClass().getName()));
                     if (!folderIconCls.isInstance(item)) return; // 폴더가 아니면 순정 처리
                     Object mgr = XposedHelpers.callMethod(item, "getResizeAnimManager");
-                    if (mgr == null) return;
+                    if (mgr == null) { logOnce("ffNoMgr", "free folder: no resize manager"); return; }
                     Object cs = fSpan.get(mgr);
                     Object layout = fLayout.get(mgr);
-                    if (cs == null || layout == null) return;
+                    if (cs == null || layout == null) { logOnce("ffNoCs", "free folder: span/layout null " + cs + " " + layout); return; }
 
                     int cellX = XposedHelpers.getIntField(cs, "cellX");
                     int cellY = XposedHelpers.getIntField(cs, "cellY");
@@ -152,9 +153,16 @@ public class MainHook implements IXposedHookLoadPackage {
                     int[] target = nearestSpan(wantX, wantY, countX - cellX, countY - cellY);
 
                     param.setResult(null); // 순정의 1×1 ↔ 2×2 규칙은 건너뜀
+                    logLimited("ffCalc", 6, "free folder: d=" + dx + "," + dy + " pitch=" + pitchX + "," + pitchY
+                            + " start=" + start[0] + "x" + start[1] + " cur=" + curX + "x" + curY
+                            + " want=" + wantX + "x" + wantY + " target=" + (target == null ? "null" : target[0] + "x" + target[1])
+                            + " cell=" + cellX + "," + cellY + " grid=" + countX + "x" + countY);
                     if (target == null || (target[0] == curX && target[1] == curY)) return;
 
-                    if (!(Boolean) fCheck.invoke(mgr, cellX, cellY, target[0], target[1])) return;
+                    if (!(Boolean) fCheck.invoke(mgr, cellX, cellY, target[0], target[1])) {
+                        logLimited("ffNoSpace", 3, "free folder: no space for " + target[0] + "x" + target[1]);
+                        return;
+                    }
                     try {
                         Object params = XposedHelpers.callMethod(item, "getParams");
                         XposedHelpers.setBooleanField(params, "k", true);
@@ -163,6 +171,16 @@ public class MainHook implements IXposedHookLoadPackage {
                     fApply.invoke(mgr, cellX, cellY, target[0], target[1]);
                     fAnimate.invoke(mgr, target[0], target[1], 0f, 0f, false);
                     logOnce("freeFolderResize", "free folder resize " + curX + "x" + curY + " -> " + target[0] + "x" + target[1]);
+                }
+            });
+            XposedBridge.hookAllMethods(frameCls, "onAttachedToWindow", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        Object item = XposedHelpers.callMethod(param.thisObject, "getItemView");
+                        logLimited("ffShow", 5, "free folder: resize frame shown for " + (item == null ? "null" : item.getClass().getName()));
+                    } catch (Throwable ignored) {
+                    }
                 }
             });
             log("free folder hook ok");
@@ -463,6 +481,17 @@ public class MainHook implements IXposedHookLoadPackage {
     private static void logOnce(String key, String s) {
         synchronized (LOGGED) {
             if (!LOGGED.add(key)) return;
+        }
+        log(s);
+    }
+
+    private static final Map<String, Integer> LOG_COUNT = new HashMap<>();
+
+    private static void logLimited(String key, int max, String s) {
+        synchronized (LOG_COUNT) {
+            int n = LOG_COUNT.getOrDefault(key, 0);
+            if (n >= max) return;
+            LOG_COUNT.put(key, n + 1);
         }
         log(s);
     }
