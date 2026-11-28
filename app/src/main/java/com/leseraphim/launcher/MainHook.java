@@ -153,6 +153,33 @@ public class MainHook implements IXposedHookLoadPackage {
 
     /** 하단 바 아이콘 최대 개수: 순정 판정값에 늘린 만큼 더함 (간편 모드 제외) */
     private void hookHotseatMax(ClassLoader cl, final int extra) {
+        final int target = Prefs.HOTSEAT_DEFAULT + extra;
+        // 하단 바 격자(CellLayout) 칸 수도 늘려야 6번째 이후 아이콘이 격자 안에 배치됨
+        try {
+            Class<?> idp = XposedHelpers.findClass("com.android.launcher3.OplusInvariantDeviceProfile", cl);
+            XC_MethodHook grid = new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Object o = param.thisObject;
+                    int cur = XposedHelpers.getIntField(o, "numShownHotseatIcons");
+                    // 간편 모드(3~4칸)는 건드리지 않음
+                    if (cur >= 5 && cur < target) {
+                        XposedHelpers.setIntField(o, "numShownHotseatIcons", target);
+                        try {
+                            int rt = XposedHelpers.getIntField(o, "numRealTimeShownHotseatIcons");
+                            if (rt >= 5 && rt < target) XposedHelpers.setIntField(o, "numRealTimeShownHotseatIcons", target);
+                        } catch (Throwable ignored) {
+                        }
+                        logOnce("hotseatGrid", "hotseat grid " + cur + " -> " + target);
+                    }
+                }
+            };
+            XposedBridge.hookAllMethods(idp, "updateNumShownHotseatIcons", grid);
+            XposedBridge.hookAllMethods(idp, "initGridExt", grid);
+            deopt(XposedHelpers.findClassIfExists("com.android.launcher3.OplusHotseat", cl), "resetLayout");
+        } catch (Throwable t) {
+            log("hotseat grid hook failed: " + t);
+        }
         try {
             Class<?> c = XposedHelpers.findClass(CLS_EXPAND_CONFIG, cl);
             XposedHelpers.findAndHookMethod(c, "getHotseatNormalItemsMaxCountBy",
@@ -201,11 +228,47 @@ public class MainHook implements IXposedHookLoadPackage {
                     XposedHelpers.setAdditionalInstanceField(o, "lsOrig", r);
                     XposedHelpers.setAdditionalInstanceField(o, "lsScaled", scaled);
                     XposedHelpers.setFloatField(o, "mRadius", scaled);
+                    logOnce("folder" + span[0] + "x" + span[1], "folder " + span[0] + "x" + span[1] + " radius " + r + " -> " + scaled);
+                }
+            });
+            // setup 이 끝난 뒤 배경 뷰(FolderRoundImageView)와 배경 드로어블(유리 효과)에 직접 반영
+            XposedBridge.hookAllMethods(c, "setup", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.args.length < 8) return; // 5인자 setup 은 8인자 setup 을 호출하므로 그쪽에서 처리
+                    applyFolderRadius(param.thisObject);
                 }
             });
             log("folder radius hook ok: " + scale);
         } catch (Throwable t) {
             log("folder radius hook failed: " + t);
+        }
+    }
+
+    private static void applyFolderRadius(Object bg) {
+        try {
+            Object scaled = XposedHelpers.getAdditionalInstanceField(bg, "lsScaled");
+            if (!(scaled instanceof Float)) return;
+            float r = XposedHelpers.getFloatField(bg, "mRadius");
+            Object view = XposedHelpers.getObjectField(bg, "mBgView");
+            if (view != null) {
+                XposedHelpers.callMethod(view, "setMRadius", r);
+                ((android.view.View) view).invalidateOutline();
+                ((android.view.View) view).invalidate();
+            }
+            Object d = XposedHelpers.getObjectField(bg, "mBgDrawable");
+            if (d instanceof android.graphics.drawable.GradientDrawable) {
+                // GlassDrawable 도 GradientDrawable 을 상속하며 setCornerRadius 를 재정의함
+                ((android.graphics.drawable.GradientDrawable) d).setCornerRadius(r);
+            } else if (d != null) {
+                try {
+                    XposedHelpers.callMethod(d, "setRadius", r);
+                } catch (Throwable ignored) {
+                }
+            }
+            logOnce("folderApply", "folder radius applied r=" + r);
+        } catch (Throwable t) {
+            logOnce("folderApplyErr", "folder radius apply failed: " + t);
         }
     }
 
@@ -254,6 +317,15 @@ public class MainHook implements IXposedHookLoadPackage {
                 }
             }
         }
+    }
+
+    private static final java.util.Set<String> LOGGED = new java.util.HashSet<>();
+
+    private static void logOnce(String key, String s) {
+        synchronized (LOGGED) {
+            if (!LOGGED.add(key)) return;
+        }
+        log(s);
     }
 
     private static void log(String s) {
