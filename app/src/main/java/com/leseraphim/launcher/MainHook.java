@@ -56,7 +56,10 @@ public class MainHook implements IXposedHookLoadPackage {
         }
         if (!folderScale.isEmpty()) hookFolderRadius(cl, folderScale);
 
-        if (prefs.getBoolean(Prefs.FREE_FOLDER, false)) hookFreeFolder(cl);
+        if (prefs.getBoolean(Prefs.FREE_FOLDER, false)) {
+            hookFreeFolder(cl);
+            hookFolderPreviewGrid(cl);
+        }
     }
 
     // ───────────── 자유 폴더 ─────────────
@@ -205,6 +208,67 @@ public class MainHook implements IXposedHookLoadPackage {
             log("free folder hook ok");
         } catch (Throwable t) {
             log("free folder hook failed: " + t);
+        }
+    }
+
+    /**
+     * 폴더 미리보기 아이콘 자리 수.
+     * 순정은 가로 2칸 이상이면 무조건 3열이라 3×1·4×1 폴더에서 4번째 앱부터 마지막 자리에 묶임.
+     * 순정 크기(1×1·1×2·2×1·2×2)는 그대로 두고, 새 크기만 칸당 1.5개 비율로 자리를 늘림.
+     */
+    private static int previewCols(int spanX, int spanY) {
+        if (spanX <= 2 && spanY <= 2) return -1; // 순정 크기
+        return spanX == 1 ? 1 : (int) Math.floor(spanX * 1.5f);
+    }
+
+    private static int previewRows(int spanX, int spanY) {
+        if (spanX <= 2 && spanY <= 2) return -1;
+        return spanY == 1 ? 1 : (int) Math.floor(spanY * 1.5f);
+    }
+
+    private void hookFolderPreviewGrid(ClassLoader cl) {
+        try {
+            Class<?> folderInfo = XposedHelpers.findClass("com.android.launcher3.model.data.FolderInfo", cl);
+            Class<?> sizeCfg = XposedHelpers.findClass("com.android.launcher3.folder.big.SizeSpacingConfig", cl);
+            XC_MethodHook infoHook = new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    int sx = (Integer) XposedHelpers.callMethod(param.thisObject, "getSpanX");
+                    int sy = (Integer) XposedHelpers.callMethod(param.thisObject, "getSpanY");
+                    boolean col = param.method.getName().endsWith("Column");
+                    int v = col ? previewCols(sx, sy) : previewRows(sx, sy);
+                    if (v > 0 && (Integer) param.getResult() != 2) param.setResult(v); // 2 = 4칸 격자 표시 모드는 순정 유지
+                }
+            };
+            XposedHelpers.findAndHookMethod(folderInfo, "getPreviewColumn", infoHook);
+            XposedHelpers.findAndHookMethod(folderInfo, "getPreviewRow", infoHook);
+
+            XC_MethodHook spanHook = new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if ((Boolean) param.args[2]) return; // 4칸 격자 표시 모드
+                    int sx = (Integer) param.args[0], sy = (Integer) param.args[1];
+                    boolean col = param.method.getName().contains("Column");
+                    int v = col ? previewCols(sx, sy) : previewRows(sx, sy);
+                    if (v > 0) param.setResult(v);
+                }
+            };
+            XposedHelpers.findAndHookMethod(sizeCfg, "getItemColumnBySpan", int.class, int.class, boolean.class, spanHook);
+            XposedHelpers.findAndHookMethod(sizeCfg, "getItemRowBySpan", int.class, int.class, boolean.class, spanHook);
+
+            // 작은 함수라 호출부에 인라인돼 있을 수 있음 → 호출부 해제
+            deopt(sizeCfg, "getContentPadding", "getContentPaddingFactor", "getContentPaddingFactorInGrid",
+                    "getFactor", "getItemIconSize", "getPreviewIconSize", "getBigContainerRemoveIconScale");
+            deopt(folderInfo, "getAllTypeMaxPreviewIconWithStacked", "getMaxPreviewChildWithStacked",
+                    "getMaxPreviewIconWithStacked", "getMaxPreviewIconWithoutStacked");
+            deopt(XposedHelpers.findClassIfExists("com.android.launcher3.folder.OplusClippedFolderIconLayoutRule", cl),
+                    "init", "computePreviewItemDrawingParams");
+            deopt(XposedHelpers.findClassIfExists("com.android.launcher3.folder.FolderGridOrganizer", cl), "calculateGridSize");
+            deopt(XposedHelpers.findClassIfExists("com.android.launcher3.folder.FolderIcon", cl), "updatePreviewWithTouch");
+            deopt(XposedHelpers.findClassIfExists("com.android.launcher3.folder.FlexibleFolderIcon", cl), "inFallenIconsRectArea");
+            log("folder preview grid hook ok");
+        } catch (Throwable t) {
+            log("folder preview grid hook failed: " + t);
         }
     }
 
