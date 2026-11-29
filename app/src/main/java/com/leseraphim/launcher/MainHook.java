@@ -56,8 +56,8 @@ public class MainHook implements IXposedHookLoadPackage {
         }
         if (!folderScale.isEmpty()) hookFolderRadius(cl, folderScale);
 
-        if (prefs.getBoolean(Prefs.QSB_GOOGLE_CUSTOMIZE, false)) SearchBarHook.hookGoogleCustomize(cl);
-        if (prefs.getBoolean(Prefs.QSB_PRESS_MOVE, false)) SearchBarHook.hookPressMove(cl);
+        if (prefs.getBoolean(Prefs.QSB_GOOGLE_CUSTOMIZE, false)) SearchBarHook.hookMenu(cl);
+        if (prefs.getBoolean(Prefs.QSB_ANIM, false)) SearchBarHook.hookAnimation(cl);
 
         if (prefs.getBoolean(Prefs.FREE_FOLDER, false)) {
             hookFreeFolder(cl);
