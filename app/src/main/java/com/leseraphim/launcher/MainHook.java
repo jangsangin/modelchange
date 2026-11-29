@@ -233,6 +233,51 @@ public class MainHook implements IXposedHookLoadPackage {
         return spanY == 1 ? 1 : (int) Math.floor(spanY * 1.5f);
     }
 
+    /** 새 크기 폴더의 미리보기 배치(아이콘 크기·여백·간격)를 다시 계산. */
+    private static void relayoutPreview(Object rule) {
+        Object info = XposedHelpers.getObjectField(rule, "mInfo");
+        if (info == null || !(Boolean) XposedHelpers.callMethod(info, "hasExtendedGrids")) return;
+        int sx = (Integer) XposedHelpers.callMethod(info, "getSpanX");
+        int sy = (Integer) XposedHelpers.callMethod(info, "getSpanY");
+        if (previewCols(sx, sy) <= 0) return;
+        int cols = (Integer) XposedHelpers.callMethod(info, "getPreviewColumn");
+        int rows = (Integer) XposedHelpers.callMethod(info, "getPreviewRow");
+        if (cols <= 0 || rows <= 0) return;
+        Object cfg = XposedHelpers.getObjectField(rule, "mSizeConfig");
+        if (cfg == null) return;
+        float availX = XposedHelpers.getIntField(rule, "mAvailableSpaceX");
+        float availY = XposedHelpers.getIntField(rule, "mAvailableSpaceY");
+        if (availX <= 0 || availY <= 0) return;
+
+        float edge = 0.07f * Math.min(availX, availY);
+        float cell = Math.min((availX - 2f * edge) / cols, (availY - 2f * edge) / rows);
+        if (cell <= 0) return;
+        float size = cell * 0.8f;
+        float gap = (cell - size) / 2f;
+        float padX = (availX - cols * cell) / 2f;
+        float padY = (availY - rows * cell) / 2f;
+
+        int bubble = (Integer) XposedHelpers.callMethod(cfg, "getBubbleIconSize");
+        int stackPad = (Integer) XposedHelpers.callMethod(cfg, "getMStackedIconPadding");
+        int wsIcon = (Integer) XposedHelpers.callMethod(cfg, "getMWorkspaceIconSize");
+        float scale = bubble > 0 ? size / bubble : 1f;
+
+        XposedHelpers.setFloatField(rule, "mBaselineIconSize", size);
+        XposedHelpers.setFloatField(rule, "mBaselineIconScale", scale);
+        XposedHelpers.setFloatField(rule, "mPreviewPaddingX", padX);
+        XposedHelpers.setFloatField(rule, "mPreviewPaddingY", padY);
+        XposedHelpers.setFloatField(rule, "mPreviewSubIconGapX", gap);
+        XposedHelpers.setFloatField(rule, "mPreviewSubIconGapY", gap);
+        float sub = size / 2f - 2f * stackPad;
+        float real = sub / scale;
+        XposedHelpers.setFloatField(rule, "mStackedBaselineSubIconSize", sub);
+        XposedHelpers.setFloatField(rule, "mStackedBaselineSubIconRealSize", real);
+        if (wsIcon > 0) XposedHelpers.setFloatField(rule, "mStackedBaselineSubIconScale", real / wsIcon);
+        XposedHelpers.setFloatField(rule, "mStackedPreviewSubIconGap", (bubble - real * 2f) / 4f);
+        logLimited("ffLayout" + sx + "x" + sy, 2, "free folder: layout " + sx + "x" + sy + " " + cols + "x" + rows
+                + " avail=" + availX + "x" + availY + " size=" + size + " pad=" + padX + "," + padY);
+    }
+
     private void hookFolderPreviewGrid(ClassLoader cl) {
         try {
             Class<?> folderInfo = XposedHelpers.findClass("com.android.launcher3.model.data.FolderInfo", cl);
@@ -263,40 +308,23 @@ public class MainHook implements IXposedHookLoadPackage {
             XposedHelpers.findAndHookMethod(sizeCfg, "getItemColumnBySpan", int.class, int.class, boolean.class, spanHook);
             XposedHelpers.findAndHookMethod(sizeCfg, "getItemRowBySpan", int.class, int.class, boolean.class, spanHook);
 
-            // 순정 여백 계산은 "가로로 긴 폴더 = 1줄"을 가정함 → 3×2 처럼 여러 줄이면 줄 간격이 음수가 돼 겹침.
-            // 새 크기에서 여러 줄일 때는 정사각 칸을 열·행 수에 맞춰 가운데 정렬하는 여백으로 다시 계산.
-            XposedHelpers.findAndHookMethod(sizeCfg, "getContentPadding", android.content.Context.class,
-                    int.class, int.class, int.class, int.class, boolean.class, boolean.class, new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            try {
-                                if ((Boolean) param.args[5]) return;
-                                int cellW = (Integer) param.args[1], cellH = (Integer) param.args[2];
-                                int sx = (Integer) param.args[3], sy = (Integer) param.args[4];
-                                int cols = previewCols(sx, sy), rows = previewRows(sx, sy);
-                                if (cols <= 0 || rows <= 1 || sx == sy) return;
-                                Object pair = param.getResult();
-                                int pad = ((Number) XposedHelpers.callMethod(pair, "c")).intValue();
-                                Object ctx = param.args[0];
-                                Object cfg = param.thisObject;
-                                int bgH = (Integer) XposedHelpers.callMethod(cfg, "getBgHorizontalBySpan", ctx, cellW, sx);
-                                int top = (Integer) XposedHelpers.callMethod(cfg, "getBgPaddingTopBySpan", ctx, cellW, cellH);
-                                int bottom = (Integer) XposedHelpers.callMethod(cfg, "getBgPaddingBottomBySpan", ctx, cellW, cellH);
-                                float w = cellW * sx - 2f * bgH;
-                                float h = cellH * sy - top - bottom;
-                                float slot = Math.min((w - 2f * pad) / cols, (h - 2f * pad) / rows);
-                                if (slot <= 0) return;
-                                int padX = Math.round((w - cols * slot) / 2f);
-                                int padY = Math.round((h - rows * slot) / 2f);
-                                param.setResult(pair.getClass().getConstructor(Object.class, Object.class)
-                                        .newInstance(padX, padY));
-                                logLimited("ffPad" + sx + "x" + sy, 1, "free folder: padding " + sx + "x" + sy
-                                        + " w=" + w + " h=" + h + " slot=" + slot + " -> " + padX + "," + padY);
-                            } catch (Throwable t) {
-                                logOnce("ffPadErr", "free folder: padding failed " + t);
-                            }
+            // 순정 아이콘 크기·여백 계산은 "가로로 긴 폴더 = 1줄"을 가정해서 새 크기(3×1·4×1·3×2 …)에서는
+            // 겹치거나(3×2) 크기가 0 이하로 나와 아이콘이 사라짐. 순정 배치 규칙 init 이 끝난 뒤
+            // 새 크기일 때만 정사각 칸을 열·행 수에 맞춰 가운데 정렬하도록 크기·여백·간격을 다시 넣음.
+            Class<?> rule = XposedHelpers.findClassIfExists("com.android.launcher3.folder.OplusClippedFolderIconLayoutRule", cl);
+            if (rule != null) {
+                XposedBridge.hookAllMethods(rule, "init", new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        try {
+                            if (param.args.length != 5) return;
+                            relayoutPreview(param.thisObject);
+                        } catch (Throwable t) {
+                            logOnce("ffLayoutErr", "free folder: layout failed " + t);
                         }
-                    });
+                    }
+                });
+            }
 
             // 작은 함수라 호출부에 인라인돼 있을 수 있음 → 호출부 해제
             deopt(sizeCfg, "getContentPadding", "getContentPaddingFactor", "getContentPaddingFactorInGrid",
