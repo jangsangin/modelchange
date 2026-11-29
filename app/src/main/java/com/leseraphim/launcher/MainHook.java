@@ -236,6 +236,32 @@ public class MainHook implements IXposedHookLoadPackage {
         return spanY == 1 ? 1 : (int) Math.floor(spanY * 1.5f);
     }
 
+    /** 새 크기 폴더의 미리보기 아이콘 하나의 위치 (순정 computePreviewItemDrawingParams 와 같은 식) */
+    private static void placePreviewItem(Object rule, int index, Object params) {
+        if (params == null || index < 0) return;
+        Object info = XposedHelpers.getObjectField(rule, "mInfo");
+        if (info == null || !(Boolean) XposedHelpers.callMethod(info, "hasExtendedGrids")) return;
+        try {
+            if ((Boolean) XposedHelpers.callMethod(info, "isCurrentDisplayHighLightGrid")) return;
+        } catch (Throwable ignored) {
+        }
+        int sx = (Integer) XposedHelpers.callMethod(info, "getSpanX");
+        int sy = (Integer) XposedHelpers.callMethod(info, "getSpanY");
+        int cols = previewCols(sx, sy), rows = previewRows(sx, sy);
+        if (cols <= 0 || rows <= 0 || index >= cols * rows) return;
+        int row = index / cols, col = index % cols;
+        if (XposedHelpers.getBooleanField(rule, "mIsRtl")) col = cols - 1 - col;
+        float size = XposedHelpers.getFloatField(rule, "mBaselineIconSize");
+        float gapX = XposedHelpers.getFloatField(rule, "mPreviewSubIconGapX");
+        float gapY = XposedHelpers.getFloatField(rule, "mPreviewSubIconGapY");
+        float x = col * (size + 2f * gapX) + XposedHelpers.getFloatField(rule, "mPreviewPaddingX") + gapX
+                + XposedHelpers.getFloatField(rule, "mAnimOffsetX") + XposedHelpers.getIntField(rule, "mBasePreviewOffsetX");
+        float y = row * (size + 2f * gapY) + XposedHelpers.getFloatField(rule, "mPreviewPaddingY") + gapY
+                + XposedHelpers.getFloatField(rule, "mAnimOffsetY") + XposedHelpers.getIntField(rule, "mBasePreviewOffsetY");
+        float scale = XposedHelpers.getFloatField(rule, "mBaselineIconScale");
+        XposedHelpers.callMethod(params, "update", x, y, scale, index);
+    }
+
     /** 새 크기 폴더의 미리보기 배치(아이콘 크기·여백·간격)를 다시 계산. */
     private static void relayoutPreview(Object rule) {
         Object info = XposedHelpers.getObjectField(rule, "mInfo");
@@ -243,8 +269,9 @@ public class MainHook implements IXposedHookLoadPackage {
         int sx = (Integer) XposedHelpers.callMethod(info, "getSpanX");
         int sy = (Integer) XposedHelpers.callMethod(info, "getSpanY");
         if (previewCols(sx, sy) <= 0) return;
-        int cols = (Integer) XposedHelpers.callMethod(info, "getPreviewColumn");
-        int rows = (Integer) XposedHelpers.callMethod(info, "getPreviewRow");
+        // 순정 getPreviewColumn 후킹은 최적화된 호출 경로에서 건너뛰어질 수 있어 직접 계산한 값을 씀
+        int cols = previewCols(sx, sy);
+        int rows = previewRows(sx, sy);
         if (cols <= 0 || rows <= 0) return;
         Object cfg = XposedHelpers.getObjectField(rule, "mSizeConfig");
         if (cfg == null) return;
@@ -317,6 +344,18 @@ public class MainHook implements IXposedHookLoadPackage {
             // 새 크기일 때만 정사각 칸을 열·행 수에 맞춰 가운데 정렬하도록 크기·여백·간격을 다시 넣음.
             Class<?> rule = XposedHelpers.findClassIfExists("com.android.launcher3.folder.OplusClippedFolderIconLayoutRule", cl);
             if (rule != null) {
+                // 아이콘 위치도 직접 계산: 순정은 위치를 정할 때 getPreviewColumn 을 다시 부르는데,
+                // 최적화된 경로에서는 후킹이 건너뛰어져 순정 3열로 줄바꿈되는 문제가 있었음
+                XposedBridge.hookAllMethods(rule, "computePreviewItemDrawingParams", new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        try {
+                            placePreviewItem(param.thisObject, (Integer) param.args[0], param.getResult());
+                        } catch (Throwable t) {
+                            logOnce("ffPlaceErr", "free folder: place failed " + t);
+                        }
+                    }
+                });
                 XposedBridge.hookAllMethods(rule, "init", new XC_MethodHook() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
