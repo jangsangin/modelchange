@@ -38,6 +38,12 @@ public final class Prefs {
     /** 자유 폴더에서 허용하는 크기 (가로, 세로) */
     public static final int[][] FREE_FOLDER_SPANS = {{1, 1}, {1, 2}, {2, 1}, {2, 2}, {3, 1}, {4, 1}, {2, 3}, {3, 2}, {4, 2}, {3, 3}, {4, 3}, {2, 4}, {4, 4}};
 
+    // ── 검색창 ──
+    /** 하단 검색창 "모양 사용자 지정"을 Google 검색 위젯 꾸미기 화면으로 */
+    public static final String QSB_GOOGLE_CUSTOMIZE = "qsb_google_customize";
+    /** 하단 검색창을 누른 채로 움직이기 */
+    public static final String QSB_PRESS_MOVE = "qsb_press_move";
+
     public static String folderKey(int spanX, int spanY) {
         return FOLDER_RADIUS_PREFIX + spanX + "x" + spanY;
     }

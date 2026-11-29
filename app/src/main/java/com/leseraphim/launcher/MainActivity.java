@@ -104,6 +104,22 @@ public class MainActivity extends Activity {
                 v -> open(this::showDock));
         ui.row(f, "폴더", "자유 폴더 · 폴더 크기별 모서리", ui.arrow(),
                 v -> open(this::showFolder));
+        ui.row(f, "검색창", "Google 검색창 꾸미기 · 누른 채로 움직이기", ui.arrow(),
+                v -> open(this::showSearchBar));
+    }
+
+    // ───────────── 검색창 화면 ─────────────
+    private void showSearchBar() {
+        LinearLayout col = ui.page(root, "검색창", v -> onBackPressed());
+        ui.section(col, "하단 검색창");
+        LinearLayout card = ui.card(col);
+        switchRow(card, "Google 검색창 꾸미기",
+                "하단 Google 검색창을 길게 눌러 \"모양 사용자 지정\"을 누르면 Breeno 화면 대신 Google 검색창 꾸미기 화면을 엽니다",
+                Prefs.QSB_GOOGLE_CUSTOMIZE);
+        switchRow(card, "누른 채로 움직이기",
+                "검색창을 누르면 살짝 작아지고, 누른 채로 움직이면 손가락을 따라 움직였다가 손을 떼면 제자리로 돌아옵니다",
+                Prefs.QSB_PRESS_MOVE);
+        ui.footnote(col, "하단 검색창이 Google 검색 위젯일 때 동작합니다. 설정을 바꾼 뒤 \"런처 재시작\"을 눌러야 적용됩니다.");
     }
 
     // ───────────── 애니메이션 화면 ─────────────
@@ -160,7 +176,7 @@ public class MainActivity extends Activity {
         ui.section(col, "레이아웃");
         LinearLayout layout = ui.card(col);
         switchRow(layout, "자유 폴더",
-                "폴더를 길게 누르고 오른쪽 아래를 끌어 모양을 바꿉니다. 1×1 · 1×2 · 2×1 · 2×2 · 3×1 · 4×1 · 3×2 중 가장 가까운 크기로 맞춰집니다",
+                "폴더를 길게 누르고 오른쪽 아래를 끌어 모양을 바꿉니다. 1×1부터 4×4까지 가장 가까운 크기로 맞춰집니다",
                 Prefs.FREE_FOLDER);
         ui.section(col, "모서리");
         LinearLayout card = ui.card(col);
