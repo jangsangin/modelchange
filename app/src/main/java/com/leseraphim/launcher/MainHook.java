@@ -190,7 +190,6 @@ public class MainHook implements IXposedHookLoadPackage {
                     fApply.invoke(mgr, cellX, cellY, target[0], target[1]);
                     fAnimate.invoke(mgr, target[0], target[1], 0f, 0f, false);
                     XposedHelpers.setAdditionalInstanceField(frame, "lsCur", new int[]{target[0], target[1]});
-                    refreshPreview(item);
                     logLimited("freeFolderResize", 20, "free folder resize " + curX + "x" + curY + " -> " + target[0] + "x" + target[1]);
                 }
             });
