@@ -29,11 +29,12 @@ import de.robv.android.xposed.XposedHelpers;
 /**
  * 하단 검색창(Google 검색 위젯) 관련 기능.
  *
- * 1) 길게 눌러 나오는 메뉴: Google 검색창일 때 브리노 꾸미기로 가는 "모양 사용자 지정"을 숨기고
- *    "검색 설정"만 남김.
+ * 1) 길게 눌러 나오는 메뉴: Google 검색창일 때 브라우저 설정으로 가는 "검색 설정"은 숨기고
+ *    "모양 사용자 지정"만 남겨 Google 검색 위젯 꾸미기 화면을 엶.
  * 2) 열기/닫기 애니메이션: 순정은 하단 검색창에서 연 화면을 닫을 때 일부러 대상 뷰를 비워
  *    ("bottom search QSB lightweight close") 그냥 사라지게 함. Google 화면을 닫을 때(뒤로 가기·홈 제스처)
- *    하단 검색창을 대상으로 돌려줘 검색창으로 줄어들며 들어가게 함.
+ *    하단 검색창을 대상으로 돌려주고, 홈 제스처에서 위젯 대상을 버리는 판정을 꺼서
+ *    앱 창이 검색창 모양으로 줄어들며 들어가게 함.
  */
 final class SearchBarHook {
     private SearchBarHook() {}
@@ -44,24 +45,40 @@ final class SearchBarHook {
     private static final String CLS_SHORTCUT = "com.android.launcher3.popup.OplusBaseSystemShortcut$";
 
     // ───────────── 1. 길게 누르기 메뉴 ─────────────
-    /** Google 검색창일 때 브리노로 가는 "모양 사용자 지정"을 숨기고 "검색 설정"만 남김 */
+    /**
+     * Google 검색창일 때: "검색 설정"(브라우저 설정)은 숨기고 "모양 사용자 지정"만 남김.
+     * "모양 사용자 지정"은 Google 검색 위젯 꾸미기 화면을 엶 (열 수 없으면 순정 그대로).
+     */
     static void hookMenu(ClassLoader cl) {
         try {
-            Class<?> shortcut = XposedHelpers.findClass(CLS_SHORTCUT + "CustomizeSearchBoxAppearance", cl);
-            XposedHelpers.findAndHookMethod(shortcut, "isEnabled", new XC_MethodHook() {
+            Class<?> setting = XposedHelpers.findClass(CLS_SHORTCUT + "CustomizeSearchBoxAppearanceSetting", cl);
+            XposedHelpers.findAndHookMethod(setting, "isEnabled", new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
-                    if (!Boolean.TRUE.equals(param.getResult())) return;
+                    if (Boolean.TRUE.equals(param.getResult()) && isGoogleItem(param.thisObject)) {
+                        param.setResult(false);
+                        logLimited("menuHide", "search bar: hid search settings item for Google widget");
+                    }
+                }
+            });
+            Class<?> appearance = XposedHelpers.findClass(CLS_SHORTCUT + "CustomizeSearchBoxAppearance", cl);
+            XposedHelpers.findAndHookMethod(appearance, "onClick", View.class, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
                     try {
+                        if (!isGoogleItem(param.thisObject)) return;
+                        Object target = XposedHelpers.getObjectField(param.thisObject, "mTarget");
                         Object info = XposedHelpers.getObjectField(param.thisObject, "mItemInfo");
-                        ComponentName cn = info == null ? null
-                                : (ComponentName) XposedHelpers.callMethod(info, "getTargetComponent");
-                        if (cn != null && GOOGLE_PKG.equals(cn.getPackageName())) {
-                            param.setResult(false);
-                            logLimited("menuHide", "search bar: hid appearance item for Google widget");
+                        if (!(target instanceof Activity)) return;
+                        if (!openCustomize((Activity) target, XposedHelpers.getIntField(info, "appWidgetId"))) return;
+                        try {
+                            XposedHelpers.callStaticMethod(XposedHelpers.findClass(
+                                    "com.android.launcher3.popup.PopupMenuManager", cl), "closeOpenContainerCompat");
+                        } catch (Throwable ignored) {
                         }
+                        param.setResult(null);
                     } catch (Throwable t) {
-                        logLimited("menuErr", "search bar: menu check failed " + t);
+                        log("search bar: appearance click failed " + t);
                     }
                 }
             });
@@ -71,9 +88,35 @@ final class SearchBarHook {
         }
     }
 
+    private static boolean isGoogleItem(Object shortcut) {
+        try {
+            Object info = XposedHelpers.getObjectField(shortcut, "mItemInfo");
+            ComponentName cn = info == null ? null : (ComponentName) XposedHelpers.callMethod(info, "getTargetComponent");
+            return cn != null && GOOGLE_PKG.equals(cn.getPackageName());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Google 검색 위젯의 꾸미기(위젯 설정) 화면 — 순정 해외판 설정 화면과 같은 방식 */
+    private static boolean openCustomize(Activity launcher, int id) {
+        if (id == -1) return false;
+        try {
+            AppWidgetProviderInfo pi = AppWidgetManager.getInstance(launcher).getAppWidgetInfo(id);
+            log("search bar: widget " + id + " configure=" + (pi == null ? "no info" : pi.configure));
+            if (pi == null || pi.configure == null) return false;
+            AppWidgetHost host = (AppWidgetHost) XposedHelpers.callMethod(launcher, "getAppWidgetHost");
+            host.startAppWidgetConfigureActivityForResult(launcher, id, Intent.FLAG_ACTIVITY_NEW_TASK, 13, (Bundle) null);
+            log("search bar: opened Google customize");
+            return true;
+        } catch (Throwable t) {
+            log("search bar: Google customize failed " + t);
+            return false;
+        }
+    }
+
     // ───────────── 2. 열기/닫기 애니메이션 ─────────────
     private static volatile WeakReference<View> sContainer = new WeakReference<>(null);
-    private static final Set<Class<?>> sSwipeHooked = Collections.newSetFromMap(new WeakHashMap<>());
 
     static void hookAnimation(ClassLoader cl) {
         // 하단 검색창 컨테이너 기억
@@ -133,64 +176,30 @@ final class SearchBarHook {
             log("search bar anim: findLauncherView hook failed " + t);
         }
 
-        // 홈 제스처로 닫을 때: 제스처 처리 클래스는 버전마다 이름이 바뀌어서,
-        // 실제로 만들어질 때 (ArrayList, TaskView) -> View 메서드를 찾아 한 번만 후킹
-        try {
-            Class<?> base = XposedHelpers.findClass("com.oplus.quickstep.gesture.c", cl);
-            Class<?> taskView = XposedHelpers.findClass("com.android.quickstep.views.c", cl);
-            XposedBridge.hookAllConstructors(base, new XC_MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) {
-                    hookSwipeClass(param.thisObject.getClass(), taskView);
-                }
-            });
-        } catch (Throwable t) {
-            log("search bar anim: swipe hook failed " + t);
-        }
-        log("search bar animation hook ok");
-    }
-
-    private static void hookSwipeClass(Class<?> cls, Class<?> taskView) {
-        synchronized (sSwipeHooked) {
-            if (!sSwipeHooked.add(cls)) return;
-        }
-        for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
-            for (Method m : c.getDeclaredMethods()) {
-                Class<?>[] p = m.getParameterTypes();
-                if (m.getReturnType() != View.class || p.length != 2
-                        || p[0] != java.util.ArrayList.class || p[1] != taskView) continue;
-                if (java.lang.reflect.Modifier.isAbstract(m.getModifiers())) continue;
-                hookSwipeMethod(m);
-            }
-        }
-    }
-
-    private static final Set<Member> sSwipeMethods = Collections.newSetFromMap(new WeakHashMap<>());
-
-    private static void hookSwipeMethod(Method m) {
-        synchronized (sSwipeMethods) {
-            if (!sSwipeMethods.add(m)) return;
-        }
-        XposedBridge.hookMethod(m, new XC_MethodHook() {
+        // 홈 제스처로 닫을 때: 순정은 닫을 대상 위젯이 "불규칙 위젯"이거나 "매끄럽지 않은 애니메이션" 위젯이면
+        // 대상 뷰를 버리고 기본 애니메이션으로 바꿈 → 하단 검색창 위젯에서만 두 판정을 끔
+        XC_MethodHook notForBar = new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
-                if (param.getResult() != null || param.args[1] == null) return;
-                try {
-                    Object task = XposedHelpers.callMethod(param.args[1], "getTask");
-                    Object key = task == null ? null : XposedHelpers.getObjectField(task, "key");
-                    ComponentName cn = key == null ? null : (ComponentName) XposedHelpers.callMethod(key, "getComponent");
-                    if (cn == null || !GOOGLE_PKG.equals(cn.getPackageName())) return;
-                    View v = barView();
-                    if (v != null) {
-                        param.setResult(v);
-                        logLimited("swipe", "search bar anim: swipe home -> search bar");
-                    }
-                } catch (Throwable t) {
-                    logLimited("swipeErr", "search bar anim: swipe target failed " + t);
+                if (Boolean.TRUE.equals(param.getResult()) && param.thisObject == barView()) {
+                    param.setResult(false);
+                    logLimited("flag" + param.method.getName(), "search bar anim: " + param.method.getName() + " -> false");
                 }
             }
-        });
-        log("search bar anim: hooked swipe " + m.getDeclaringClass().getName() + "." + m.getName());
+        };
+        try {
+            XposedHelpers.findAndHookMethod("com.android.launcher3.widget.LauncherAppWidgetHostView", cl,
+                    "isIrregularWidget", notForBar);
+        } catch (Throwable t) {
+            log("search bar anim: isIrregularWidget hook failed " + t);
+        }
+        try {
+            XposedHelpers.findAndHookMethod("com.android.launcher3.widget.CustomLauncherAppWidgetHostView", cl,
+                    "isNonSeamlessAnimation", notForBar);
+        } catch (Throwable t) {
+            log("search bar anim: isNonSeamlessAnimation hook failed " + t);
+        }
+        log("search bar animation hook ok");
     }
 
     /** 화면에 보이는 하단 Google 검색창 위젯 뷰 */
