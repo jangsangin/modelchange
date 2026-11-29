@@ -157,6 +157,12 @@ public class MainHook implements IXposedHookLoadPackage {
                     if (dx == 0 && dy == 0) {
                         // 손을 뗄 때 (0,0) 으로 한 번 더 불림 → 크기는 그대로 두고, 다음 드래그는 현재 크기에서 시작
                         XposedHelpers.removeAdditionalInstanceField(frame, "lsStart");
+                        // 이번 드래그에서 크기를 바꿨다면, 크기 애니메이션이 끝난 뒤 순정 크기 변경 처리로 미리보기를 다시 만듦
+                        // (순정은 같은 가로형 안에서 바뀌면 이걸 부르지 않아 이전 배치가 남음)
+                        if (XposedHelpers.getAdditionalInstanceField(frame, "lsChanged") != null) {
+                            XposedHelpers.removeAdditionalInstanceField(frame, "lsChanged");
+                            rebuildPreviewLater(item);
+                        }
                         param.setResult(null);
                         return;
                     }
@@ -190,6 +196,7 @@ public class MainHook implements IXposedHookLoadPackage {
                     fApply.invoke(mgr, cellX, cellY, target[0], target[1]);
                     fAnimate.invoke(mgr, target[0], target[1], 0f, 0f, false);
                     XposedHelpers.setAdditionalInstanceField(frame, "lsCur", new int[]{target[0], target[1]});
+                    XposedHelpers.setAdditionalInstanceField(frame, "lsChanged", Boolean.TRUE);
                     logLimited("freeFolderResize", 20, "free folder resize " + curX + "x" + curY + " -> " + target[0] + "x" + target[1]);
                 }
             });
@@ -307,20 +314,18 @@ public class MainHook implements IXposedHookLoadPackage {
         }
     }
 
-    /** 크기를 바꾼 뒤 폴더 미리보기 배치를 다시 계산 (바로 한 번, 크기 애니메이션이 끝날 즈음 한 번 더) */
-    private static void refreshPreview(Object folderIcon) {
-        Runnable r = () -> {
-            try {
-                Object pm = XposedHelpers.callMethod(folderIcon, "getPreviewItemManager");
-                if (pm != null) XposedHelpers.callMethod(pm, "forceRecomputePreviewDrawingParams");
-                ((android.view.View) folderIcon).invalidate();
-            } catch (Throwable t) {
-                logOnce("ffRefreshErr", "free folder: preview refresh failed " + t);
-            }
-        };
+    /** 크기 애니메이션이 끝난 뒤(0.6초) 순정 크기 변경 처리(onItemSizeChanged)를 한 번 호출 */
+    private static void rebuildPreviewLater(Object folderIcon) {
         android.view.View v = (android.view.View) folderIcon;
-        v.post(r);
-        v.postDelayed(r, 450);
+        v.postDelayed(() -> {
+            try {
+                XposedHelpers.callMethod(folderIcon, "onItemSizeChanged");
+                v.invalidate();
+                logLimited("ffRebuild", 5, "free folder: preview rebuilt");
+            } catch (Throwable t) {
+                logOnce("ffRebuildErr", "free folder: preview rebuild failed " + t);
+            }
+        }, 600);
     }
 
     /** CellLayout 의 칸 사이 간격 (없으면 0) */
