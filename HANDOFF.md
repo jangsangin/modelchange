@@ -44,3 +44,11 @@
 - [ ] 자유 폴더: 테두리가 손가락을 부드럽게 따라오게(현재는 칸 단위로 딱딱 바뀜), 왼쪽/위 손잡이 방향 처리
 - [ ] 云漾 프리미엄 목록 중 남은 것: 폴더 표시기 모서리, 전체 너비 폴더의 가로 앱 수, 홈 아이콘 X·Y 간격, 아이콘 크기 무단계, 앱 이름 여러 줄/크기/그림자, 위젯 모서리, 하단 바 배경 너비·높이·모서리, 하단 바 터치 광원, 검색 버튼 모서리·위치, 최근 작업(지우기 버튼 스타일, 카드 길게 누르기, 점 3개 숨기기, 카드 배경 투명도, 메뉴 사용자 지정), 바로가기 메뉴(배경 불투명도, 모서리, 사용자 지정)
 - 사용자 방침: 유료 기능을 크랙/추출하지 않고 순정 런처 분석으로 새로 구현.
+
+## 자유 폴더 미리보기 (2026-11-30 갱신)
+- 새 크기(3×1·4×1·3×2)는 `OplusClippedFolderIconLayoutRule.init(Context,int[],int[],float,boolean)` after 훅에서
+  mBaselineIconSize/Scale, mPreviewPaddingX/Y, mPreviewSubIconGapX/Y, mStacked* 를 직접 계산해 넣음 (`relayoutPreview`).
+  위치식: x = padX + gapX + col·(size + 2·gapX) (computePreviewItemDrawingParams).
+- 예전 `getContentPadding` 덮어쓰기는 제거: getPreviewIconSize 가 (w − factor·pad)/n 이라 큰 pad 를 주면 아이콘 크기가 0 이하 → 3×2 아이콘 사라짐의 원인이었음.
+- 손을 뗀 뒤 600ms 후 순정 `FlexibleFolderIcon.onItemSizeChanged()` 로 미리보기 재구성 (순정은 타입이 바뀔 때만 재구성).
+- ONextBox(jangsangin-patch-1)의 LauncherFreeFolder.kt 에도 동일 반영.
