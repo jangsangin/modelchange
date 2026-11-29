@@ -29,9 +29,8 @@ import de.robv.android.xposed.XposedHelpers;
 /**
  * 하단 검색창(Google 검색 위젯) 관련 기능.
  *
- * 1) 길게 눌러 나오는 메뉴: 순정 국내판은 두 항목 모두 브라우저(com.heytap.browser)의 하단 검색창 설정을 엶.
- *    - "모양 사용자 지정" → Google 검색 위젯 꾸미기 화면 (순정 해외판 설정 화면과 같은 위젯 설정 열기 방식)
- *    - "검색 설정"        → Google 앱의 검색 설정 화면
+ * 1) 길게 눌러 나오는 메뉴: Google 검색창일 때 브리노 꾸미기로 가는 "모양 사용자 지정"을 숨기고
+ *    "검색 설정"만 남김.
  * 2) 열기/닫기 애니메이션: 순정은 하단 검색창에서 연 화면을 닫을 때 일부러 대상 뷰를 비워
  *    ("bottom search QSB lightweight close") 그냥 사라지게 함. Google 화면을 닫을 때(뒤로 가기·홈 제스처)
  *    하단 검색창을 대상으로 돌려줘 검색창으로 줄어들며 들어가게 함.
@@ -43,91 +42,32 @@ final class SearchBarHook {
     private static final String GOOGLE_PKG = "com.google.android.googlequicksearchbox";
     private static final String CLS_CONTAINER = "com.android.launcher.bottomsearch.BottomSearchBoxContainerView";
     private static final String CLS_SHORTCUT = "com.android.launcher3.popup.OplusBaseSystemShortcut$";
-    private static final String CLS_POPUP_MANAGER = "com.android.launcher3.popup.PopupMenuManager";
-    /** 순정 해외판 설정 화면과 같은 요청 코드 */
-    private static final int REQUEST_CUSTOMIZE = 13;
 
     // ───────────── 1. 길게 누르기 메뉴 ─────────────
+    /** Google 검색창일 때 브리노로 가는 "모양 사용자 지정"을 숨기고 "검색 설정"만 남김 */
     static void hookMenu(ClassLoader cl) {
-        hookMenuItem(cl, "CustomizeSearchBoxAppearance", true);
-        hookMenuItem(cl, "CustomizeSearchBoxAppearanceSetting", false);
-    }
-
-    private static void hookMenuItem(ClassLoader cl, String name, boolean customize) {
         try {
-            Class<?> shortcut = XposedHelpers.findClass(CLS_SHORTCUT + name, cl);
-            XposedHelpers.findAndHookMethod(shortcut, "onClick", View.class, new XC_MethodHook() {
+            Class<?> shortcut = XposedHelpers.findClass(CLS_SHORTCUT + "CustomizeSearchBoxAppearance", cl);
+            XposedHelpers.findAndHookMethod(shortcut, "isEnabled", new XC_MethodHook() {
                 @Override
-                protected void beforeHookedMethod(MethodHookParam param) {
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (!Boolean.TRUE.equals(param.getResult())) return;
                     try {
-                        Object target = XposedHelpers.getObjectField(param.thisObject, "mTarget");
                         Object info = XposedHelpers.getObjectField(param.thisObject, "mItemInfo");
-                        if (!(target instanceof Activity) || info == null) return;
-                        ComponentName cn = (ComponentName) XposedHelpers.callMethod(info, "getTargetComponent");
-                        log("search bar: menu " + name + " widget=" + cn);
-                        if (cn == null || !GOOGLE_PKG.equals(cn.getPackageName())) return; // Google 위젯이 아니면 순정
-                        Activity launcher = (Activity) target;
-                        int id = XposedHelpers.getIntField(info, "appWidgetId");
-                        boolean ok = customize ? openCustomize(launcher, id) || openSettings(launcher)
-                                : openSettings(launcher) || openCustomize(launcher, id);
-                        if (!ok) return; // 아무것도 못 열면 순정
-                        closePopup(cl);
-                        param.setResult(null);
+                        ComponentName cn = info == null ? null
+                                : (ComponentName) XposedHelpers.callMethod(info, "getTargetComponent");
+                        if (cn != null && GOOGLE_PKG.equals(cn.getPackageName())) {
+                            param.setResult(false);
+                            logLimited("menuHide", "search bar: hid appearance item for Google widget");
+                        }
                     } catch (Throwable t) {
-                        log("search bar: menu " + name + " failed " + t);
+                        logLimited("menuErr", "search bar: menu check failed " + t);
                     }
                 }
             });
-            log("search bar menu hook ok: " + name);
+            log("search bar menu hook ok");
         } catch (Throwable t) {
-            log("search bar menu hook failed: " + name + " " + t);
-        }
-    }
-
-    /** Google 검색 위젯의 꾸미기(위젯 설정) 화면 */
-    private static boolean openCustomize(Activity launcher, int id) {
-        if (id == -1) return false;
-        try {
-            AppWidgetProviderInfo pi = AppWidgetManager.getInstance(launcher).getAppWidgetInfo(id);
-            log("search bar: widget " + id + " configure=" + (pi == null ? "no info" : pi.configure));
-            if (pi == null || pi.configure == null) return false;
-            AppWidgetHost host = (AppWidgetHost) XposedHelpers.callMethod(launcher, "getAppWidgetHost");
-            host.startAppWidgetConfigureActivityForResult(launcher, id, Intent.FLAG_ACTIVITY_NEW_TASK,
-                    REQUEST_CUSTOMIZE, (Bundle) null);
-            log("search bar: opened Google customize");
-            return true;
-        } catch (Throwable t) {
-            log("search bar: Google customize failed " + t);
-            return false;
-        }
-    }
-
-    /** Google 앱의 검색 설정 화면 */
-    private static boolean openSettings(Activity launcher) {
-        Intent[] candidates = {
-                new Intent("android.search.action.SEARCH_SETTINGS").setPackage(GOOGLE_PKG),
-                new Intent("android.search.action.WEB_SEARCH_SETTINGS").setPackage(GOOGLE_PKG),
-        };
-        PackageManager pm = launcher.getPackageManager();
-        for (Intent i : candidates) {
-            try {
-                if (pm.resolveActivity(i, 0) == null) continue;
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                launcher.startActivity(i);
-                log("search bar: opened Google settings via " + i.getAction());
-                return true;
-            } catch (Throwable t) {
-                log("search bar: Google settings " + i.getAction() + " failed " + t);
-            }
-        }
-        log("search bar: no Google settings screen found");
-        return false;
-    }
-
-    private static void closePopup(ClassLoader cl) {
-        try {
-            XposedHelpers.callStaticMethod(XposedHelpers.findClass(CLS_POPUP_MANAGER, cl), "closeOpenContainerCompat");
-        } catch (Throwable ignored) {
+            log("search bar menu hook failed: " + t);
         }
     }
 

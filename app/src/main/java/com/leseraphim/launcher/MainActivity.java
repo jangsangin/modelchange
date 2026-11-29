@@ -114,7 +114,7 @@ public class MainActivity extends Activity {
         ui.section(col, "하단 검색창");
         LinearLayout card = ui.card(col);
         switchRow(card, "Google 검색창 메뉴",
-                "하단 Google 검색창을 길게 눌렀을 때 \"모양 사용자 지정\"은 Google 검색창 꾸미기, \"검색 설정\"은 Google 검색 설정을 엽니다",
+                "하단 Google 검색창을 길게 눌렀을 때 브리노로 가는 \"모양 사용자 지정\"을 숨기고 \"검색 설정\"만 남깁니다",
                 Prefs.QSB_GOOGLE_CUSTOMIZE);
         switchRow(card, "열기/닫기 애니메이션",
                 "하단 검색창에서 연 Google 화면을 뒤로 가기나 홈 제스처로 닫으면 검색창으로 줄어들며 들어갑니다",
