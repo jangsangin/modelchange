@@ -146,7 +146,12 @@ final class SearchBarHook {
                                     View v = barView();
                                     if (v != null) {
                                         param.setResult(v);
-                                        logLimited("closeMatch", "search bar anim: close -> search bar");
+                                        int[] loc = new int[2];
+                                        v.getLocationOnScreen(loc);
+                                        logLimited("closeMatch", "search bar anim: close -> search bar " + v.getClass().getSimpleName()
+                                                + " at " + loc[0] + "," + loc[1] + " " + v.getWidth() + "x" + v.getHeight());
+                                    } else {
+                                        logLimited("closeNoBar", "search bar anim: close for Google but search bar view unavailable");
                                     }
                                     return;
                                 }
@@ -163,8 +168,9 @@ final class SearchBarHook {
                     "findLauncherView", new XC_MethodHook() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
-                            if (param.getResult() != null || param.args.length == 0) return;
-                            if (!isGoogleTarget(param.args[0])) return;
+                            if (param.args.length == 0 || !isGoogleTarget(param.args[0])) return;
+                            logLimited("lvSeen", "search bar anim: findLauncherView(Google) stock=" + param.getResult());
+                            if (param.getResult() != null) return;
                             View v = barView();
                             if (v != null) {
                                 param.setResult(v);
@@ -181,10 +187,10 @@ final class SearchBarHook {
         XC_MethodHook notForBar = new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
-                if (Boolean.TRUE.equals(param.getResult()) && param.thisObject == barView()) {
-                    param.setResult(false);
-                    logLimited("flag" + param.method.getName(), "search bar anim: " + param.method.getName() + " -> false");
-                }
+                if (param.thisObject != barView()) return;
+                logLimited("flagSeen" + param.method.getName(), "search bar anim: " + param.method.getName()
+                        + " was " + param.getResult());
+                if (Boolean.TRUE.equals(param.getResult())) param.setResult(false);
             }
         };
         try {
