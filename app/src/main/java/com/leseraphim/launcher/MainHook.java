@@ -234,7 +234,7 @@ public class MainHook implements IXposedHookLoadPackage {
     }
 
     /** 새 크기 폴더의 미리보기 배치(아이콘 크기·여백·간격)를 다시 계산. */
-    private static void relayoutPreview(Object rule) {
+    private static void relayoutPreview(Object rule, Object ctx) {
         Object info = XposedHelpers.getObjectField(rule, "mInfo");
         if (info == null || !(Boolean) XposedHelpers.callMethod(info, "hasExtendedGrids")) return;
         int sx = (Integer) XposedHelpers.callMethod(info, "getSpanX");
@@ -252,7 +252,15 @@ public class MainHook implements IXposedHookLoadPackage {
         float edge = 0.07f * Math.min(availX, availY);
         float cell = Math.min((availX - 2f * edge) / cols, (availY - 2f * edge) / rows);
         if (cell <= 0) return;
+        // 아이콘 크기는 순정 2×2 폴더 미리보기와 같게 (칸이 좁으면 칸에 맞춰 줄임)
         float size = cell * 0.8f;
+        try {
+            int cw = XposedHelpers.getIntField(cfg, "mCellWidth"), ch = XposedHelpers.getIntField(cfg, "mCellHeight");
+            float base = (Float) XposedHelpers.callMethod(cfg, "getPreviewIconSize", ctx, cw, ch, 2, 2, false, true);
+            if (base > 0) size = Math.min(base, cell * 0.85f);
+        } catch (Throwable t) {
+            logOnce("ffBaseErr", "free folder: base icon size failed " + t);
+        }
         float gap = (cell - size) / 2f;
         float padX = (availX - cols * cell) / 2f;
         float padY = (availY - rows * cell) / 2f;
@@ -318,7 +326,7 @@ public class MainHook implements IXposedHookLoadPackage {
                     protected void afterHookedMethod(MethodHookParam param) {
                         try {
                             if (param.args.length != 5) return;
-                            relayoutPreview(param.thisObject);
+                            relayoutPreview(param.thisObject, param.args[0]);
                         } catch (Throwable t) {
                             logOnce("ffLayoutErr", "free folder: layout failed " + t);
                         }

@@ -31,12 +31,12 @@ public final class Prefs {
     // ── 폴더 ──
     /** 폴더 크기별 모서리 비율(%) — 키 뒤에 "3x1" 형식 */
     public static final String FOLDER_RADIUS_PREFIX = "folder_radius_";
-    public static final String[] FOLDER_SIZES = {"1x1", "1x2", "2x1", "2x2", "3x1", "4x1", "3x2"};
+    public static final String[] FOLDER_SIZES = {"1x1", "1x2", "2x1", "2x2", "3x1", "4x1", "2x3", "3x2", "4x2", "3x3", "4x3", "2x4", "4x4"};
 
     /** 자유 폴더 — 크기 조절 틀을 끌어 폴더 모양을 자유롭게 바꿈 */
     public static final String FREE_FOLDER = "free_folder";
     /** 자유 폴더에서 허용하는 크기 (가로, 세로) */
-    public static final int[][] FREE_FOLDER_SPANS = {{1, 1}, {1, 2}, {2, 1}, {2, 2}, {3, 1}, {4, 1}, {3, 2}};
+    public static final int[][] FREE_FOLDER_SPANS = {{1, 1}, {1, 2}, {2, 1}, {2, 2}, {3, 1}, {4, 1}, {2, 3}, {3, 2}, {4, 2}, {3, 3}, {4, 3}, {2, 4}, {4, 4}};
 
     public static String folderKey(int spanX, int spanY) {
         return FOLDER_RADIUS_PREFIX + spanX + "x" + spanY;
