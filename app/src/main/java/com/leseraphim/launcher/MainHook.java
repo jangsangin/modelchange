@@ -234,7 +234,7 @@ public class MainHook implements IXposedHookLoadPackage {
     }
 
     /** 새 크기 폴더의 미리보기 배치(아이콘 크기·여백·간격)를 다시 계산. */
-    private static void relayoutPreview(Object rule, Object ctx) {
+    private static void relayoutPreview(Object rule) {
         Object info = XposedHelpers.getObjectField(rule, "mInfo");
         if (info == null || !(Boolean) XposedHelpers.callMethod(info, "hasExtendedGrids")) return;
         int sx = (Integer) XposedHelpers.callMethod(info, "getSpanX");
@@ -249,21 +249,14 @@ public class MainHook implements IXposedHookLoadPackage {
         float availY = XposedHelpers.getIntField(rule, "mAvailableSpaceY");
         if (availX <= 0 || availY <= 0) return;
 
-        float edge = 0.07f * Math.min(availX, availY);
-        float cell = Math.min((availX - 2f * edge) / cols, (availY - 2f * edge) / rows);
-        if (cell <= 0) return;
-        // 아이콘 크기는 순정 2×2 폴더 미리보기와 같게 (칸이 좁으면 칸에 맞춰 줄임)
-        float size = cell * 0.8f;
-        try {
-            int cw = XposedHelpers.getIntField(cfg, "mCellWidth"), ch = XposedHelpers.getIntField(cfg, "mCellHeight");
-            float base = (Float) XposedHelpers.callMethod(cfg, "getPreviewIconSize", ctx, cw, ch, 2, 2, false, true);
-            if (base > 0) size = Math.min(base, cell * 0.85f);
-        } catch (Throwable t) {
-            logOnce("ffBaseErr", "free folder: base icon size failed " + t);
-        }
-        float gap = (cell - size) / 2f;
-        float padX = (availX - cols * cell) / 2f;
-        float padY = (availY - rows * cell) / 2f;
+        // 폴더 크기마다 칸을 가로·세로로 고르게 나눠 폴더 전체를 채우고, 아이콘은 칸에 맞춰 크기를 정함
+        float edge = 0.05f * Math.min(availX, availY);
+        float pitchX = (availX - 2f * edge) / cols;
+        float pitchY = (availY - 2f * edge) / rows;
+        if (pitchX <= 0 || pitchY <= 0) return;
+        float size = Math.min(pitchX, pitchY) * 0.8f;
+        float gapX = (pitchX - size) / 2f, gapY = (pitchY - size) / 2f;
+        float padX = edge, padY = edge;
 
         int bubble = (Integer) XposedHelpers.callMethod(cfg, "getBubbleIconSize");
         int stackPad = (Integer) XposedHelpers.callMethod(cfg, "getMStackedIconPadding");
@@ -274,8 +267,8 @@ public class MainHook implements IXposedHookLoadPackage {
         XposedHelpers.setFloatField(rule, "mBaselineIconScale", scale);
         XposedHelpers.setFloatField(rule, "mPreviewPaddingX", padX);
         XposedHelpers.setFloatField(rule, "mPreviewPaddingY", padY);
-        XposedHelpers.setFloatField(rule, "mPreviewSubIconGapX", gap);
-        XposedHelpers.setFloatField(rule, "mPreviewSubIconGapY", gap);
+        XposedHelpers.setFloatField(rule, "mPreviewSubIconGapX", gapX);
+        XposedHelpers.setFloatField(rule, "mPreviewSubIconGapY", gapY);
         float sub = size / 2f - 2f * stackPad;
         float real = sub / scale;
         XposedHelpers.setFloatField(rule, "mStackedBaselineSubIconSize", sub);
@@ -326,7 +319,7 @@ public class MainHook implements IXposedHookLoadPackage {
                     protected void afterHookedMethod(MethodHookParam param) {
                         try {
                             if (param.args.length != 5) return;
-                            relayoutPreview(param.thisObject, param.args[0]);
+                            relayoutPreview(param.thisObject);
                         } catch (Throwable t) {
                             logOnce("ffLayoutErr", "free folder: layout failed " + t);
                         }
