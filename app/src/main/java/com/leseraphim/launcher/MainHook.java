@@ -190,6 +190,7 @@ public class MainHook implements IXposedHookLoadPackage {
                     fApply.invoke(mgr, cellX, cellY, target[0], target[1]);
                     fAnimate.invoke(mgr, target[0], target[1], 0f, 0f, false);
                     XposedHelpers.setAdditionalInstanceField(frame, "lsCur", new int[]{target[0], target[1]});
+                    refreshPreview(item);
                     logLimited("freeFolderResize", 20, "free folder resize " + curX + "x" + curY + " -> " + target[0] + "x" + target[1]);
                 }
             });
@@ -256,6 +257,41 @@ public class MainHook implements IXposedHookLoadPackage {
             XposedHelpers.findAndHookMethod(sizeCfg, "getItemColumnBySpan", int.class, int.class, boolean.class, spanHook);
             XposedHelpers.findAndHookMethod(sizeCfg, "getItemRowBySpan", int.class, int.class, boolean.class, spanHook);
 
+            // 순정 여백 계산은 "가로로 긴 폴더 = 1줄"을 가정함 → 3×2 처럼 여러 줄이면 줄 간격이 음수가 돼 겹침.
+            // 새 크기에서 여러 줄일 때는 정사각 칸을 열·행 수에 맞춰 가운데 정렬하는 여백으로 다시 계산.
+            XposedHelpers.findAndHookMethod(sizeCfg, "getContentPadding", android.content.Context.class,
+                    int.class, int.class, int.class, int.class, boolean.class, boolean.class, new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                if ((Boolean) param.args[5]) return;
+                                int cellW = (Integer) param.args[1], cellH = (Integer) param.args[2];
+                                int sx = (Integer) param.args[3], sy = (Integer) param.args[4];
+                                int cols = previewCols(sx, sy), rows = previewRows(sx, sy);
+                                if (cols <= 0 || rows <= 1 || sx == sy) return;
+                                Object pair = param.getResult();
+                                int pad = ((Number) XposedHelpers.callMethod(pair, "c")).intValue();
+                                Object ctx = param.args[0];
+                                Object cfg = param.thisObject;
+                                int bgH = (Integer) XposedHelpers.callMethod(cfg, "getBgHorizontalBySpan", ctx, cellW, sx);
+                                int top = (Integer) XposedHelpers.callMethod(cfg, "getBgPaddingTopBySpan", ctx, cellW, cellH);
+                                int bottom = (Integer) XposedHelpers.callMethod(cfg, "getBgPaddingBottomBySpan", ctx, cellW, cellH);
+                                float w = cellW * sx - 2f * bgH;
+                                float h = cellH * sy - top - bottom;
+                                float slot = Math.min((w - 2f * pad) / cols, (h - 2f * pad) / rows);
+                                if (slot <= 0) return;
+                                int padX = Math.round((w - cols * slot) / 2f);
+                                int padY = Math.round((h - rows * slot) / 2f);
+                                param.setResult(pair.getClass().getConstructor(Object.class, Object.class)
+                                        .newInstance(padX, padY));
+                                logLimited("ffPad" + sx + "x" + sy, 1, "free folder: padding " + sx + "x" + sy
+                                        + " w=" + w + " h=" + h + " slot=" + slot + " -> " + padX + "," + padY);
+                            } catch (Throwable t) {
+                                logOnce("ffPadErr", "free folder: padding failed " + t);
+                            }
+                        }
+                    });
+
             // 작은 함수라 호출부에 인라인돼 있을 수 있음 → 호출부 해제
             deopt(sizeCfg, "getContentPadding", "getContentPaddingFactor", "getContentPaddingFactorInGrid",
                     "getFactor", "getItemIconSize", "getPreviewIconSize", "getBigContainerRemoveIconScale");
@@ -270,6 +306,22 @@ public class MainHook implements IXposedHookLoadPackage {
         } catch (Throwable t) {
             log("folder preview grid hook failed: " + t);
         }
+    }
+
+    /** 크기를 바꾼 뒤 폴더 미리보기 배치를 다시 계산 (바로 한 번, 크기 애니메이션이 끝날 즈음 한 번 더) */
+    private static void refreshPreview(Object folderIcon) {
+        Runnable r = () -> {
+            try {
+                Object pm = XposedHelpers.callMethod(folderIcon, "getPreviewItemManager");
+                if (pm != null) XposedHelpers.callMethod(pm, "forceRecomputePreviewDrawingParams");
+                ((android.view.View) folderIcon).invalidate();
+            } catch (Throwable t) {
+                logOnce("ffRefreshErr", "free folder: preview refresh failed " + t);
+            }
+        };
+        android.view.View v = (android.view.View) folderIcon;
+        v.post(r);
+        v.postDelayed(r, 450);
     }
 
     /** CellLayout 의 칸 사이 간격 (없으면 0) */
