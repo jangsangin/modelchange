@@ -228,7 +228,7 @@ final class SearchBarHook {
                     f.setAccessible(true);
                     ActivityManager.RunningTaskInfo ti = (ActivityManager.RunningTaskInfo) f.get(t);
                     if (ti == null) continue;
-                    for (ComponentName cn : new ComponentName[]{ti.baseActivity, ti.topActivity, ti.realActivity, ti.origActivity}) {
+                    for (ComponentName cn : new ComponentName[]{ti.baseActivity, ti.topActivity}) {
                         if (cn != null && GOOGLE_PKG.equals(cn.getPackageName())) return true;
                     }
                 } catch (Throwable ignored) {
