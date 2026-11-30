@@ -58,6 +58,9 @@ public class MainHook implements IXposedHookLoadPackage {
 
         if (prefs.getBoolean(Prefs.QSB_GOOGLE_CUSTOMIZE, false)) SearchBarHook.hookMenu(cl);
         if (prefs.getBoolean(Prefs.QSB_ANIM, false)) SearchBarHook.hookAnimation(cl);
+        if (prefs.getBoolean(Prefs.QSB_NO_RELAYOUT, false))
+            SearchBarExtraHook.hookLayoutCompat(cl, lpparam.appInfo.sourceDir);
+        if (prefs.getBoolean(Prefs.QSB_KEEP_SIZE, false)) SearchBarExtraHook.hookKeepSize(cl);
 
         if (prefs.getBoolean(Prefs.FREE_FOLDER, false)) {
             hookFreeFolder(cl);

@@ -43,6 +43,10 @@ public final class Prefs {
     public static final String QSB_GOOGLE_CUSTOMIZE = "qsb_google_customize";
     /** 하단 검색창에서 연 Google 화면을 닫을 때 검색창으로 줄어드는 애니메이션 */
     public static final String QSB_ANIM = "qsb_anim";
+    /** 하단 검색창을 켜고 끌 때 홈 화면 배치 초기화 경고·재배치 막기 */
+    public static final String QSB_NO_RELAYOUT = "qsb_no_relayout";
+    /** 하단 검색창을 원래 크기로 유지 */
+    public static final String QSB_KEEP_SIZE = "qsb_keep_size";
 
     public static String folderKey(int spanX, int spanY) {
         return FOLDER_RADIUS_PREFIX + spanX + "x" + spanY;

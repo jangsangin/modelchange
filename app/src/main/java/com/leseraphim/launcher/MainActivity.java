@@ -104,7 +104,7 @@ public class MainActivity extends Activity {
                 v -> open(this::showDock));
         ui.row(f, "폴더", "자유 폴더 · 폴더 크기별 모서리", ui.arrow(),
                 v -> open(this::showFolder));
-        ui.row(f, "검색창", "Google 검색창 메뉴 · 열기/닫기 애니메이션", ui.arrow(),
+        ui.row(f, "검색창", "Google 검색창 메뉴 · 애니메이션 · 배치 · 크기", ui.arrow(),
                 v -> open(this::showSearchBar));
     }
 
@@ -119,6 +119,12 @@ public class MainActivity extends Activity {
         switchRow(card, "열기/닫기 애니메이션",
                 "하단 검색창에서 연 Google 화면을 뒤로 가기나 홈 제스처로 닫으면 화면이 검색창 모양으로 줄어들며 들어갑니다",
                 Prefs.QSB_ANIM);
+        switchRow(card, "배치 초기화 없이 켜고 끄기",
+                "설정에서 하단 검색창을 켜고 끌 때 \"홈 화면 배치 초기화\" 경고와 아이콘 재배치를 막아 바로 바뀌게 합니다",
+                Prefs.QSB_NO_RELAYOUT);
+        switchRow(card, "검색창 원래 크기 유지",
+                "순정이 하단 검색창 위젯을 살짝 줄여 그리는 것을 막아 원래 크기로 보이게 합니다",
+                Prefs.QSB_KEEP_SIZE);
         ui.footnote(col, "하단 검색창이 Google 검색 위젯일 때 동작합니다. 설정을 바꾼 뒤 \"런처 재시작\"을 눌러야 적용됩니다.");
     }
 
