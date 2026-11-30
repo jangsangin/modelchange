@@ -164,6 +164,7 @@ public class MainHook implements IXposedHookLoadPackage {
                         // (순정은 같은 가로형 안에서 바뀌면 이걸 부르지 않아 이전 배치가 남음)
                         if (XposedHelpers.getAdditionalInstanceField(frame, "lsChanged") != null) {
                             XposedHelpers.removeAdditionalInstanceField(frame, "lsChanged");
+                            commitSpan(frame, item);
                             rebuildPreviewLater(item);
                         }
                         param.setResult(null);
@@ -196,6 +197,7 @@ public class MainHook implements IXposedHookLoadPackage {
                         XposedHelpers.setBooleanField(params, "k", true);
                     } catch (Throwable ignored) {
                     }
+                    rememberSpan(item, target[0], target[1]);
                     fApply.invoke(mgr, cellX, cellY, target[0], target[1]);
                     fAnimate.invoke(mgr, target[0], target[1], 0f, 0f, false);
                     XposedHelpers.setAdditionalInstanceField(frame, "lsCur", new int[]{target[0], target[1]});
@@ -215,9 +217,64 @@ public class MainHook implements IXposedHookLoadPackage {
                     }
                 }
             });
+            // 순정은 크기 조절을 끝낼 때 자기 규칙(1×1↔2×2)대로 폴더 크기를 되돌림 →
+            // 자유 폴더로 정한 크기와 다른 값으로 바꾸려 하면 정한 크기로 유지
+            XposedHelpers.findAndHookMethod("com.android.launcher3.model.data.ItemInfo", cl, "setSpanXY",
+                    int.class, int.class, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            int[] want;
+                            synchronized (sDesiredSpan) {
+                                want = sDesiredSpan.get(param.thisObject);
+                            }
+                            if (want == null) return;
+                            if ((Integer) param.args[0] == want[0] && (Integer) param.args[1] == want[1]) return;
+                            logLimited("ffKeep", 10, "free folder: kept " + want[0] + "x" + want[1] + " (stock tried "
+                                    + param.args[0] + "x" + param.args[1] + ")");
+                            param.args[0] = want[0];
+                            param.args[1] = want[1];
+                        }
+                    });
             log("free folder hook ok");
         } catch (Throwable t) {
             log("free folder hook failed: " + t);
+        }
+    }
+
+    /** 자유 폴더로 정한 크기 (폴더 정보 → 가로, 세로) */
+    private static final java.util.WeakHashMap<Object, int[]> sDesiredSpan = new java.util.WeakHashMap<>();
+
+    private static void rememberSpan(Object folderIcon, int sx, int sy) {
+        try {
+            Object info = XposedHelpers.callMethod(folderIcon, "getTag");
+            if (info == null) return;
+            synchronized (sDesiredSpan) {
+                sDesiredSpan.put(info, new int[]{sx, sy});
+            }
+        } catch (Throwable t) {
+            logOnce("ffRememberErr", "free folder: remember failed " + t);
+        }
+    }
+
+    /** 손을 뗄 때 바꾼 크기를 런처 데이터베이스에 저장 (순정은 1×1·2×2 외 크기를 저장하지 않음) */
+    private static void commitSpan(Object frame, Object folderIcon) {
+        try {
+            Object info = XposedHelpers.callMethod(folderIcon, "getTag");
+            int[] want;
+            synchronized (sDesiredSpan) {
+                want = sDesiredSpan.get(info);
+            }
+            if (info == null || want == null) return;
+            Object launcher = XposedHelpers.callMethod(frame, "getLauncher");
+            Object writer = XposedHelpers.callMethod(launcher, "getModelWriter");
+            int container = XposedHelpers.getIntField(info, "container");
+            int screenId = XposedHelpers.getIntField(info, "screenId");
+            int cellX = (Integer) XposedHelpers.callMethod(info, "getCellX");
+            int cellY = (Integer) XposedHelpers.callMethod(info, "getCellY");
+            XposedHelpers.callMethod(writer, "modifyItemInDatabase", info, container, screenId, cellX, cellY, want[0], want[1]);
+            log("free folder: saved " + want[0] + "x" + want[1] + " at " + cellX + "," + cellY);
+        } catch (Throwable t) {
+            logOnce("ffCommitErr", "free folder: save failed " + t);
         }
     }
 
