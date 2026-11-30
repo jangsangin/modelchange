@@ -182,6 +182,24 @@ final class SearchBarHook {
             log("search bar anim: findLauncherView hook failed " + t);
         }
 
+        // 뒤로 가기로 닫을 때: 순정은 여러 조건으로 "간단한 닫기"(위아래로만 접히는 기본 애니메이션)를 고름 →
+        // 닫을 대상이 하단 검색창이면 간단한 닫기를 쓰지 않게 해서 검색창으로 줄어들며 들어가게 함
+        try {
+            XposedBridge.hookAllMethods(XposedHelpers.findClass("com.android.launcher3.QuickstepTransitionManager", cl),
+                    "shouldUseLightCloseAnimation", new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            if (param.args.length == 0 || !(param.args[0] instanceof View)) return;
+                            View bar = barView();
+                            if (bar == null || param.args[0] != bar) return;
+                            logLimited("lite", "search bar anim: light close was " + param.getResult());
+                            if (Boolean.TRUE.equals(param.getResult())) param.setResult(false);
+                        }
+                    });
+        } catch (Throwable t) {
+            log("search bar anim: light close hook failed " + t);
+        }
+
         // 홈 제스처로 닫을 때: 순정은 닫을 대상 위젯이 "불규칙 위젯"이거나 "매끄럽지 않은 애니메이션" 위젯이면
         // 대상 뷰를 버리고 기본 애니메이션으로 바꿈 → 하단 검색창 위젯에서만 두 판정을 끔
         XC_MethodHook notForBar = new XC_MethodHook() {
